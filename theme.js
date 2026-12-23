@@ -14,6 +14,7 @@ var LAMPLIGHT_SETTINGS = {
   OPENS_FOR_EVERYONE: true,             // when someone spins, the wheel opens on every screen
   CLOSES_AFTER_SECONDS: 14,             // ...and closes by itself this long after the winner (0 = stays open)
   SOUND_ON: true,                       // everyone can mute it for themselves
+  WHEEL_LOOK: "dial",                   // the look people start with: "dial" (Quiet dial) or "close" (Close-up). Each person can switch their own
 
   // The room remembers its mode in the channel's message (MOTD), as an invisible tag, whenever somebody allowed
   // to edit that message is in the room. Set to false and the script never touches your message.
@@ -23,7 +24,7 @@ var LAMPLIGHT_SETTINGS = {
   MODES: {
     anime: {
       name: "Anime night",
-      overlay: null,                    // null = leave the overlay alone, "seats" = also turn on the cinema seats, "" = turn it off
+      overlay: null,                    // null = leave the overlay alone, "show" or "big" = also turn on that one (see OVERLAYS), "" = turn it off
       pictures: {
         backdrop: "",                   // behind the video and panels; shows in the space around the video. 1920 x 1080 or larger
         banner: "",                     // across the top of the playlist. About 800 x 300, it fades out downwards
@@ -33,10 +34,13 @@ var LAMPLIGHT_SETTINGS = {
     }
   },
 
-  // Pictures over the video. Use a see-through PNG or SVG; it is fitted to the video's width and sits on its bottom edge.
+  // Pictures over the video. Use a see-through PNG or SVG of 1920 x 1080: it covers the video exactly, at every size.
+  // A picture is a file name in PICTURES_FROM, or a full https address.
   OVERLAYS: {
-    seats: { name: "Cinema seats", picture: "" }
-  }
+    show: { name: "MST3K silhouettes", about: "As on the show", picture: "mst-a.png" },
+    big: { name: "MST3K big silhouettes", about: "Same seats, larger figures", picture: "mst-c.png" }
+  },
+  PICTURES_FROM: ""                     // the folder with those files, as an https address. Empty = the folder theme.js itself came from
 };
 /* ==================== END OF SETTINGS ====================
 
@@ -55,6 +59,8 @@ var LAMPLIGHT_SETTINGS = {
 (function () {
   "use strict";
   if (window.LAMPLIGHT) return;
+  // CyTube takes the script tag out of the page as soon as it has run, so its address has to be read now
+  var FROM = (document.currentScript || document.querySelector('script[src*="theme.js"]') || {}).src || (document.getElementById("chanexternalcss") || {}).href || document.baseURI;
   var S = LAMPLIGHT_SETTINGS, $ = window.jQuery, body = document.body, root = document.documentElement;
   var WHEEL = "\uD83C\uDFA1", ROOM = "\uD83C\uDFA8", SEP = " \u2022 ", SECRET = "lamplight:", MAX = 100, LONGEST = 110;
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -159,7 +165,13 @@ var LAMPLIGHT_SETTINGS = {
     if ((m = /^The wheel picked (.+)!$/.exec(t))) return { kind: "won", name: m[1] };
     return { kind: "odd" };
   }
-  function byName(set, name, kind) { for (var k in set) if (same(set[k].name, name)) return { kind: kind, key: k }; return null; }
+  // The plain cinema seats are gone. Chat lines, the tag in the channel's message and settings that still name them mean "as on the show".
+  var OLD = { "seats": "show", "cinema seats": "show" };
+  function overKey(k) { return k && !has(S.OVERLAYS, k) && has(OLD, low(k)) ? OLD[low(k)] : k; }
+  function byName(set, name, kind) {
+    for (var k in set) if (same(set[k].name, name)) return { kind: kind, key: k };
+    return kind === "over" && has(S.OVERLAYS, overKey(name)) ? { kind: kind, key: overKey(name) } : null;
+  }
   var RULE = { add: "WHO_CAN_EDIT_THE_WHEEL", take: "WHO_CAN_EDIT_THE_WHEEL", clear: "WHO_CAN_EDIT_THE_WHEEL", spin: "WHO_CAN_SPIN", won: "WHO_CAN_SPIN", mode: "WHO_CAN_SWITCH_MODES", over: "WHO_CAN_SWITCH_OVERLAYS" };
 
   /* ===== the room's shared state ===== */
@@ -231,17 +243,26 @@ var LAMPLIGHT_SETTINGS = {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
   }
-  var TAU = Math.PI * 2, WINDUP = 0.45, BACK = 0.14, RAMP = 0.06, DRAG = 1.9;
+  var TAU = Math.PI * 2, WINDUP = 0.45, BACK = 0.14, RAMP = 0.06, DRAG = 1.9, SETTLE = 0.75;
+  // Who wins and when the wheel stops. Nothing here depends on the look, so every screen agrees on both.
   function plan(time, n) {
-    var r = randoms("lamplight" + time), winner = Math.floor(r() * n), seg = TAU / n, at = 0.1 + r() * 0.8;
-    return { winner: winner, from: -seg / 2, to: TAU * (4 + Math.floor(r() * 2)) - (winner + at) * seg, secs: Math.max(1.5, S.SPIN_SECONDS) + r() * 0.5 };
+    var r = randoms("lamplight" + time), winner = Math.floor(r() * n), at = 0.1 + r() * 0.8;
+    r(); // once chose the number of turns. Still drawn, so a screen with an older copy of this script stops at the same moment
+    return { winner: winner, at: at, secs: Math.max(1.5, S.SPIN_SECONDS) + r() * 0.5 };
   }
-  function angleAt(p, t) { // pulled back a touch, let go, then a long run-down like a heavy wheel
+  // How one look gets there: always onto the same winner, always in the same time
+  function route(p, n, f) {
+    var seg = TAU / n, turns = f.turns(n, p.winner), to = TAU * turns - (p.winner + p.at) * seg;
+    // the last moment: click home to the middle of the slice, or run a hair past and rock back, never leaving the slice
+    return { secs: p.secs, from: -seg / 2, run: f.detent ? to : to + Math.min(0.045, p.at * seg * 0.55), to: f.detent ? TAU * turns - (p.winner + 0.5) * seg : to, back: Math.min(BACK, seg * 0.45) };
+  }
+  function angleAt(p, t) { // pulled back a touch, let go, a long run-down like a heavy wheel, then it settles
     if (t >= p.secs) return p.to;
-    if (t < WINDUP) return p.from - BACK * Math.sin(Math.PI / 2 * Math.max(0, t) / WINDUP);
-    var u = (t - WINDUP) / (p.secs - WINDUP), k = DRAG + 1, a = RAMP / 2, b = (1 - RAMP) / k;
+    if (t < WINDUP) return p.from - p.back * Math.sin(Math.PI / 2 * Math.max(0, t) / WINDUP);
+    if (t > p.secs - SETTLE) return p.run + (p.to - p.run) * KIT.smooth((t - p.secs + SETTLE) / SETTLE);
+    var u = (t - WINDUP) / (p.secs - SETTLE - WINDUP), k = DRAG + 1, a = RAMP / 2, b = (1 - RAMP) / k;
     var s = u < RAMP ? u * u / (2 * RAMP) : a + b * (1 - Math.pow((1 - u) / (1 - RAMP), k));
-    return p.from - BACK + (p.to - p.from + BACK) * s / (a + b);
+    return p.from - p.back + (p.run - p.from + p.back) * s / (a + b);
   }
   function under(angle, n) { return Math.floor((((-angle) % TAU) + TAU) % TAU / (TAU / n)) % n; }
 
@@ -564,17 +585,18 @@ var LAMPLIGHT_SETTINGS = {
   var over = el("div");
   over.id = "ll-over"; over.hidden = true;
   function mergeLook(t) { // what a hand-over or the channel message says, where it is at least as recent as what I know
+    t.over = overKey(t.over);
     var newMode = t.at.mode >= lookAt.mode && t.at.mode && t.mode !== look.mode && (!t.mode || has(S.MODES, t.mode)), newOver = t.at.over >= lookAt.over && t.at.over && t.over !== look.over && (!t.over || has(S.OVERLAYS, t.over));
     if (newMode) setLook("mode", t.mode || "", t.at.mode, true);
     if (newOver) setLook("over", t.over || "", t.at.over);
   }
+  function address(file) { try { return new URL(file, S.PICTURES_FROM ? S.PICTURES_FROM.replace(/\/*$/, "/") : FROM).href; } catch (e) { return file; } }
   function setLook(kind, key, at, keepOverlay) {
     lookAt[kind] = at;
     if (kind === "over") {
-      look.over = key;
+      look.over = key = overKey(key);
       var o = S.OVERLAYS[key];
-      over.hidden = !o; over.className = o ? "ll-over-" + key : "";
-      over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(o.picture) + ")" : "";
+      over.hidden = !o; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : "";
     } else {
       if (look.mode) body.classList.remove("ll-mode-" + look.mode);
       look.mode = key;
@@ -590,12 +612,13 @@ var LAMPLIGHT_SETTINGS = {
   }
   function switchLook(kind, key) {
     var set = kind === "mode" ? S.MODES : S.OVERLAYS;
+    if (kind === "over") key = overKey(key);
     if (look[kind] === key || !may(RULE[kind])) return;
     say(ROOM + " " + (kind === "mode" ? (key ? "turned on " + set[key].name : "switched back to the everyday look") : (key ? "put " + set[key].name + " over the video" : "took the picture off the video")));
   }
 
   /* The channel message is the one thing an unattended room keeps, so the mode is tucked in there as an invisible tag:
-     <span class="ll-keep ll-m-anime ll-o-seats ll-t-..."></span>, the last part being when it was switched. Only people
+     <span class="ll-keep ll-m-anime ll-o-show ll-t-..."></span>, the last part being when it was switched. Only people
      CyTube allows to edit the message can write it, and several of them may be here at once:
      - They take turns, and whoever finds the right tag already there does nothing.
      - If two disagree, the later switch wins on both screens, so they can't keep undoing each other.
@@ -606,7 +629,8 @@ var LAMPLIGHT_SETTINGS = {
   function tagged(html) {
     var t = /class="ll-keep([^"]*)"/.exec(html || ""); if (!t) return null;
     var m = / ll-m-(\w+)/.exec(t[1]), o = / ll-o-(\w+)/.exec(t[1]), w = / ll-t-(\w+)-(\w+)/.exec(t[1]);
-    return { mode: m && has(S.MODES, m[1]) ? m[1] : "", over: o && has(S.OVERLAYS, o[1]) ? o[1] : "", at: { mode: w ? parseInt(w[1], 36) : 1, over: w ? parseInt(w[2], 36) : 1 } };
+    o = o ? overKey(o[1]) : "";
+    return { mode: m && has(S.MODES, m[1]) ? m[1] : "", over: has(S.OVERLAYS, o) ? o : "", at: { mode: w ? parseInt(w[1], 36) : 1, over: w ? parseInt(w[2], 36) : 1 } };
   }
   function withTag(text) {
     var tag = look.mode || look.over ? '<span class="ll-keep' + (look.mode ? " ll-m-" + look.mode : "") + (look.over ? " ll-o-" + look.over : "") + " ll-t-" + lookAt.mode.toString(36) + "-" + lookAt.over.toString(36) + '"></span>' : "";
@@ -665,7 +689,7 @@ var LAMPLIGHT_SETTINGS = {
       if (current.spin) { p = current.spin; p.textContent = ""; current.rows--; current.spin = null; }
       p.append(el("span", "ll-won", m.name), el("em", "", "  1 of " + m.n + ", spun by " + user + (m.unchecked ? ", not checked" : ""))); say1 = "The wheel picked " + m.name;
     } else if (m.kind === "mode") p.append(who, m.key ? " turned on " + S.MODES[m.key].name : " switched back to the everyday look");
-    else if (m.kind === "over") p.append(who, m.key ? " put " + S.OVERLAYS[m.key].name.toLowerCase() + " over the video" : " took the picture off the video");
+    else if (m.kind === "over") p.append(who, m.key ? " put " + S.OVERLAYS[m.key].name + " over the video" : " took the picture off the video");
     else p.append(who, m.text);
     if (!p.parentNode) box.append(p);
     current.rows++;
@@ -676,7 +700,7 @@ var LAMPLIGHT_SETTINGS = {
 
   /* ===== sound: made here, nothing recorded =====
      Browsers keep a page silent until somebody clicks or types in it, so until then this quietly does nothing. */
-  var prefs = $.extend({ sound: S.SOUND_ON, auto: S.OPENS_FOR_EVERYONE }, load("prefs", {}));
+  var prefs = $.extend({ sound: S.SOUND_ON, auto: S.OPENS_FOR_EVERYONE, face: S.WHEEL_LOOK }, load("prefs", {}));
   var sound = (function () {
     var ac = null, hiss = null, out1;
     function wake() {
@@ -711,16 +735,189 @@ var LAMPLIGHT_SETTINGS = {
     };
   })();
 
+  /* ===== the two looks of the wheel =====
+     Each person picks one for their own screen. A look only draws: it is handed the names and the angle and knows nothing
+     about who spins, who wins or what the room says. Sizes are for an area of 1440 x 1080 and scale with the window. */
+  var PAL = { lamp: [255, 181, 125], dark: [42, 21, 3], ink: [245, 245, 247] }; // follows the colours in theme.css, so a mode can change them
+  var KIT = {
+    clamp: function (x) { return x < 0 ? 0 : x > 1 ? 1 : x; },
+    smooth: function (x) { x = KIT.clamp(x); return x * x * (3 - 2 * x); },
+    mix: function (a, b, t) { return "rgb(" + a.map(function (v, i) { return Math.round(v + (b[i] - v) * t); }).join(",") + ")"; },
+    font: function (c, size, weight) { c.font = weight + " " + size + "px 'Hanken Grotesk', 'Segoe UI', sans-serif"; c.letterSpacing = (-0.018 * size).toFixed(2) + "px"; },
+    // how far slice i's middle is from the pointer (3 o'clock), in radians, -PI..PI
+    off: function (i, seg, turn) { var a = ((i + 0.5) * seg + turn) % TAU; if (a > Math.PI) a -= TAU; if (a < -Math.PI) a += TAU; return a; },
+    // one slice with an even gap either side and rounded corners
+    pane: function (c, r0, r1, a0, a1, gap, q) {
+      var g = gap / 2, w0 = (a1 - a0) * r0 - gap, q1 = Math.min(q, ((a1 - a0) * r1 - gap) * 0.45), q0 = Math.max(0, Math.min(q, w0 * 0.45));
+      function x(r, a) { return Math.cos(a) * r; } function y(r, a) { return Math.sin(a) * r; }
+      function L(r) { return a0 + g / r; } function H(r) { return a1 - g / r; }
+      c.beginPath(); c.moveTo(x(r0 + q0, L(r0 + q0)), y(r0 + q0, L(r0 + q0))); c.lineTo(x(r1 - q1, L(r1 - q1)), y(r1 - q1, L(r1 - q1)));
+      c.quadraticCurveTo(x(r1, L(r1)), y(r1, L(r1)), x(r1, L(r1) + q1 / r1), y(r1, L(r1) + q1 / r1)); c.arc(0, 0, r1, L(r1) + q1 / r1, H(r1) - q1 / r1);
+      c.quadraticCurveTo(x(r1, H(r1)), y(r1, H(r1)), x(r1 - q1, H(r1 - q1)), y(r1 - q1, H(r1 - q1))); c.lineTo(x(r0 + q0, H(r0 + q0)), y(r0 + q0, H(r0 + q0)));
+      c.quadraticCurveTo(x(r0, H(r0)), y(r0, H(r0)), x(r0, H(r0) - q0 / r0), y(r0, H(r0) - q0 / r0)); c.arc(0, 0, r0, H(r0) - q0 / r0, L(r0) + q0 / r0, true);
+      c.quadraticCurveTo(x(r0, L(r0)), y(r0, L(r0)), x(r0 + q0, L(r0 + q0)), y(r0 + q0, L(r0 + q0))); c.closePath();
+    },
+    // break a title into lines that fit a slice: the largest size that fits, then evened out; shortened only as a last resort
+    lay: function (c, text, o) { // o: r (outer edge of the text), width, seg, max, min, rows, weight
+      function wrap(w) { var out = [""]; text.split(" ").forEach(function (word) { var l = out[out.length - 1], t = l ? l + " " + word : word; if (l && c.measureText(t).width > w) out.push(word); else out[out.length - 1] = t; }); return out; }
+      function wide(ls) { return Math.max.apply(null, ls.map(function (l) { return c.measureText(l).width; })); }
+      function space(w) { var h = o.seg >= Math.PI ? 1e4 : 2 * (o.r - w) * Math.tan(o.seg / 2); return h * 0.86; }
+      for (var s = o.max; s >= o.min; s -= Math.max(0.5, o.max * 0.04)) {
+        KIT.font(c, s, o.weight);
+        var ls = wrap(o.width), w = wide(ls);
+        if (w > o.width || ls.length > o.rows || ls.length * s * 1.14 > space(w) && ls.length > 1 || s > space(w)) continue;
+        for (var k = 0.96; k > 0.4 && ls.length > 1; k -= 0.04) { var t = wrap(o.width * k); if (t.length !== ls.length || wide(t) > o.width * k) break; ls = t; }
+        return { lines: ls, size: s, w: wide(ls) };
+      }
+      KIT.font(c, o.min, o.weight); var cut = text;
+      while (cut.length > 1 && c.measureText(cut + "\u2026").width > o.width) cut = cut.slice(0, -1);
+      cut = cut.trim() + "\u2026"; return { lines: [cut], size: o.min, w: c.measureText(cut).width };
+    },
+    // write a laid-out title along its slice. rest = 1 turns names on the far side the right way up; 0 leaves them fixed to the wheel
+    write: function (c, l, mid, r, rest, alpha, weight) {
+      KIT.font(c, l.size, weight); c.textBaseline = "middle";
+      function put(flip, a) {
+        if (a <= 0.01) return; c.save(); c.globalAlpha = a; c.rotate(mid); c.translate(r, 0); if (flip) c.rotate(Math.PI); c.textAlign = flip ? "left" : "right";
+        l.lines.forEach(function (t, i) { c.fillText(t, 0, (i - (l.lines.length - 1) / 2) * l.size * 1.14 + l.size * 0.04); }); c.restore();
+      }
+      if (Math.cos(mid) < -0.01) { put(false, alpha * (1 - rest)); put(true, alpha * rest); } else put(false, alpha);
+    },
+    // how blurred things are when the rim moves this many px in a sixtieth of a second: 0 sharp, 1 a full smear
+    blur: function (px) { return KIT.smooth((px - 20) / 40); },
+    // Blurred names are costly to draw, so each is made once, as three small pictures (short, middle and long smear) in each ink,
+    // a few at a time while the page is idle. A spin then only places pictures. Names already made are kept when the list changes.
+    LONG: [12, 30, 80], made: {}, job: 0, todo: 0,
+    prepare: function (laid, weight, inks) {
+      var old = KIT.made, now = {}, todo = [], job = ++KIT.job, tag = weight + "/" + inks.join("/") + "/";
+      laid.forEach(function (l) { var key = tag + l.size.toFixed(1) + l.lines.join("|"); l.g = now[key] = now[key] || old[key] || []; if (!l.g.length) todo.push(l); }); KIT.made = now;
+      (function some() { if (job !== KIT.job) return; var t = performance.now(); while (todo.length && performance.now() - t < 5) KIT.bake(todo.shift(), weight, inks); KIT.todo = todo.length; if (todo.length) setTimeout(some, 8); })();
+    },
+    bake: function (l, weight, inks) {
+      var f = l.size > 30 ? 0.5 : 1, tall = l.lines.length * l.size * 1.14 + l.size * 0.3;
+      KIT.LONG.forEach(function (long, k) {
+        var m = Math.ceil(long / 5), first, i;
+        inks.forEach(function (ink, j) {
+          var v = document.createElement("canvas"), c = v.getContext("2d"); v.w = l.w + 12; v.h = tall + long; v.up = tall / 2 + long; v.width = Math.ceil(v.w * f); v.height = Math.ceil(v.h * f); c.scale(f, f);
+          if (!first) { first = v; c.fillStyle = "rgb(" + ink + ")"; for (i = 0; i < m; i++) { c.save(); c.translate(v.w - 6, v.up - long * i / m); KIT.write(c, l, 0, 0, 0, Math.min(1, 1.7 / m), weight); c.restore(); } }
+          else { c.drawImage(first, 0, 0, v.w, v.h); c.globalCompositeOperation = "source-in"; c.fillStyle = "rgb(" + ink + ")"; c.fillRect(0, 0, v.w, v.h); }
+          (l.g[j] = l.g[j] || [])[k] = v;
+        });
+      });
+    },
+    // place a moving name; false when it is slow enough to be written sharp. The smear shortens as the wheel slows, so names are sharp before they can be read
+    smear: function (c, l, ink, mid, r, px, b, alpha) {
+      var long = px * b, v = long >= 5 && l.g && l.g[ink] && l.g[ink][long < 20 ? 0 : long < 50 ? 1 : 2]; if (!v) return false;
+      c.save(); c.globalAlpha = alpha; c.rotate(mid); c.drawImage(v, r - v.w + 6, -v.up, v.w, v.h); c.restore(); return true;
+    }
+  };
+
+  /* turns(n, winner): laps of the list in a spin. lay(c, names): fit the names. draw(c, s): one picture of
+     s = { names, turn, heat (how lit each name still is), step (turn in a sixtieth of a second), rest and won (0 to 1) }.
+     needs: the strip across the 1440 that has to stay in view in a narrow window. title: the winner's largest and smallest letters. */
+  var FACES = {
+    dial: (function () { // Quiet dial: one dark dial, fine marks, one light. The result is set in the middle of it
+      var X = 720, Y = 508, R = 470, laid = [], SOFT = [168, 168, 176];
+      return {
+        name: "Quiet dial", caption: true, needs: [205, 1030], title: { max: 148, min: 44, high: 330 },
+        turns: function () { return 5; }, // four to five whole turns, wherever the winner sits
+        lay: function (c, names) {
+          var seg = TAU / Math.max(1, names.length);
+          laid = names.map(function (t) { return KIT.lay(c, t, { r: R * 0.885, width: R * 0.6, seg: seg, max: Math.max(19, Math.min(46, 12 + seg * 30)), min: names.length > 24 ? 17 : 21, rows: 3, weight: 550 }); });
+          KIT.prepare(laid, 550, [SOFT, PAL.ink]);
+        },
+        draw: function (c, s) {
+          var n = s.names.length, seg = TAU / Math.max(1, n), i, a, k, face = 1 - s.won, b = KIT.blur(s.step * R), LAMP = PAL.lamp;
+          c.save(); c.translate(X, Y);
+          // the dial: near-black, with a still sheen that does not turn
+          var g = c.createLinearGradient(-R * 0.6, -R, R * 0.6, R); g.addColorStop(0, "#1c1b1c"); g.addColorStop(0.5, "#121213"); g.addColorStop(1, "#0d0d0e");
+          c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fillStyle = g; c.fill();
+          g = c.createLinearGradient(0, -R, 0, R); g.addColorStop(0, "rgba(255,255,255,.26)"); g.addColorStop(0.5, "rgba(255,255,255,.07)"); g.addColorStop(1, "rgba(255,255,255,.04)"); c.lineWidth = 1.5; c.strokeStyle = g; c.stroke();
+          if (n) {
+            // lamplight on the slice at the pointer
+            for (i = 0; i < n; i++) if (s.heat[i] > 0.02 && face > 0.01) {
+              g = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.93); g.addColorStop(0, "rgba(" + LAMP + ",0)"); g.addColorStop(1, "rgba(" + LAMP + "," + 0.2 * s.heat[i] * face + ")");
+              c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * 0.925, i * seg + s.turn, (i + 1) * seg + s.turn); c.closePath(); c.fillStyle = g; c.fill();
+            }
+            // fine marks round the edge, a longer one where slices meet
+            var per = Math.max(2, Math.round(240 / n)), hair = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.92); hair.addColorStop(0, "rgba(255,255,255,0)"); hair.addColorStop(0.35, "rgba(255,255,255,.1)"); hair.addColorStop(1, "rgba(255,255,255,.16)");
+            if (b) { c.globalAlpha = b; c.beginPath(); c.arc(0, 0, R * 0.965, 0, TAU); c.lineWidth = R * 0.02; c.strokeStyle = "#29292c"; c.stroke(); } // marks run together at speed
+            c.lineCap = "round";
+            // all the unlit marks go down in one stroke per kind; only lit ones are drawn singly
+            var ray = function (a, r0, r1) { c.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); c.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); };
+            var kinds = [[0, 0.955, 1.5, [78, 78, 84], 1 - 0.85 * b], [1, 0.938, 2.5, [150, 150, 156], 1 - 0.55 * b]], lit = function (i, big) { return Math.max(s.heat[i], big ? s.heat[(i + n - 1) % n] : 0); };
+            kinds.forEach(function (m) {
+              function marks(i) { if (m[0]) ray(i * seg + s.turn, R * 0.975, R * m[1]); else for (k = 1; k < per; k++) ray((i + k / per) * seg + s.turn, R * 0.975, R * m[1]); }
+              c.globalAlpha = m[4]; c.lineWidth = m[2]; c.strokeStyle = KIT.mix(m[3], LAMP, 0); c.beginPath(); for (i = 0; i < n; i++) if (lit(i, m[0]) < 0.03) marks(i); c.stroke();
+              for (i = 0; i < n; i++) if (lit(i, m[0]) >= 0.03) { c.strokeStyle = KIT.mix(m[3], LAMP, lit(i, m[0])); c.beginPath(); marks(i); c.stroke(); }
+            });
+            if (n > 1 && face > 0.01) { c.globalAlpha = face * (1 - 0.7 * b); c.lineWidth = 1; c.strokeStyle = hair; c.beginPath(); for (i = 0; i < n; i++) ray(i * seg + s.turn, R * 0.24, R * 0.92); c.stroke(); }
+            c.globalAlpha = 1;
+            // names: grey, and white while they are at the pointer
+            for (i = 0; i < n; i++) {
+              a = (i + 0.5) * seg + s.turn; if (KIT.smear(c, laid[i], s.heat[i] > 0.5 ? 1 : 0, a, R * 0.885, s.step * R, b, face)) continue;
+              c.fillStyle = KIT.mix(SOFT, PAL.ink, s.heat[i]); KIT.write(c, laid[i], a, R * 0.885, s.rest, face * (1 - 0.6 * b), 550);
+            }
+          }
+          // the pointer: one still mark across the edge
+          c.beginPath(); c.moveTo(R * 0.925, 0); c.lineTo(R + 26, 0); c.lineCap = "round"; c.lineWidth = 12; c.strokeStyle = "#080808"; c.stroke(); c.lineWidth = 6; c.strokeStyle = "rgb(" + LAMP + ")"; c.stroke();
+          c.restore();
+        }
+      };
+    })(),
+    close: (function () { // Close-up: a wheel too big for the screen. The slab that stops at the mark opens out into the result
+      var X = -60, Y = 540, R0 = 500, R1 = 1290, laid = [], k = 1, SOFT = [214, 214, 220];
+      return {
+        name: "Close-up", detent: true, middle: true, needs: [70, 1225], title: { max: 178, min: 56, high: 310 },
+        turns: function (n, w) { // about ninety names go by, however many there are and wherever the winner sits
+          var t = Math.max(1, Math.round((90 + w + 0.5) / n)); return t * n - w < 60 ? t + 1 : t;
+        },
+        lay: function (c, names) {
+          var n = Math.max(1, names.length); k = Math.max(1, Math.round(40 / n)); // short lists repeat round the rim, so the wheel is always full
+          laid = names.map(function (t) { return KIT.lay(c, t, { r: R1 - 56, width: 610, seg: TAU / (n * k), max: Math.min(54, 2000 / (n * k)), min: Math.min(30, 1400 / (n * k)), rows: 2, weight: 650 }); });
+          KIT.prepare(laid, 650, [SOFT, PAL.dark]);
+        },
+        draw: function (c, s) {
+          var n = s.names.length, slots = Math.max(1, n) * k, seg = TAU / slots, turn = s.turn / k, step = s.step / k, b = KIT.blur(step * 900), i, lit = 0;
+          for (i = 0; i < slots; i++) if (Math.abs(KIT.off(i, seg, turn)) <= seg / 2) lit = KIT.off(i, seg, turn) * (1 - b);
+          function near(d) { return n ? KIT.smooth((0.62 - Math.abs(d) / seg) / 0.24) : 0; }
+          function away(d) { return 1 - KIT.clamp(Math.abs(d) / 0.85) * 0.75; }
+          c.save(); c.translate(X, Y);
+          for (i = 0; i < slots; i++) {
+            var d = KIT.off(i, seg, turn), hit = b ? 0 : near(d), tone = 40 * away(d) * (1 - 0.55 * s.won); if (Math.abs(d) > 0.95) continue;
+            KIT.pane(c, R0 - 14 * hit, R1 + 14 * hit, d - seg / 2, d + seg / 2, 8 - 5 * b, 24 - 18 * b); c.fillStyle = KIT.mix([tone, tone, tone * 1.06], PAL.lamp, hit); c.fill();
+          }
+          // at speed there is one lit slab, held nearly still at the mark, and the names run through it
+          if (b) { KIT.pane(c, R0 - 14, R1 + 14, lit - seg / 2, lit + seg / 2, 8, 24); c.fillStyle = "rgb(" + PAL.lamp + ")"; c.fill(); }
+          for (i = 0; i < slots && n; i++) {
+            var mid = KIT.off(i, seg, turn); if (Math.abs(mid) > 0.95) continue;
+            var h = b ? near(mid - lit) : near(mid), g = 1 + 0.1 * h * (1 - b), ink = (0.25 + 0.75 * away(mid)) * (h > 0.5 ? 1 : 0.8) * (1 - 0.6 * s.won);
+            if (KIT.smear(c, laid[i % n], h > 0.5 ? 1 : 0, mid, R1 - 56, step * 900, b, ink)) continue;
+            c.save(); c.rotate(mid); c.translate(R1 - 56, 0); c.scale(g, g); c.rotate(-mid); c.fillStyle = KIT.mix(SOFT, PAL.dark, h); KIT.write(c, laid[i % n], mid, 0, 0, ink * (1 - 0.6 * b), 650); c.restore();
+          }
+          // the mark
+          c.translate(R1 + 34, 0); c.beginPath(); c.moveTo(0, 0); c.lineTo(15, -9); c.lineTo(15, 9); c.closePath(); c.lineJoin = "round"; c.lineWidth = 6; c.fillStyle = c.strokeStyle = "#f5f5f7"; c.globalAlpha = 1 - s.won; c.fill(); c.stroke();
+          c.restore();
+        }
+      };
+    })()
+  };
+  if (!has(FACES, prefs.face)) prefs.face = has(FACES, S.WHEEL_LOOK) ? S.WHEEL_LOOK : "dial";
+
   /* ===== the wheel ===== */
   var wheel = (function () {
-    var box = el("section"), open = false, byItself = false, view = null, closer, raf, size = 0, turn = 0, kick = 0, seen = -1, lit = -1, tellTimer;
+    var box = el("section"), open = false, byItself = false, view = null, closer, raf, last = 0, tellTimer;
     box.id = "ll-wheel"; box.hidden = true; box.setAttribute("aria-label", "The wheel");
-    var arena = el("div", "ll-arena"), top = el("div", "ll-wtop"), spinbox = el("div", "ll-spinbox"), disc = el("div", "ll-disc"), ring = el("canvas"), face = el("canvas", "ll-face"), flap = el("i", "ll-flap"), passing = el("div", "ll-passing"), bits = el("canvas", "ll-bits"), ticket = el("div", "ll-ticket");
+    var arena = el("div", "ll-arena"), top = el("div", "ll-wtop"), disc = el("div", "ll-disc"), face = el("canvas", "ll-face"), c = face.getContext("2d"), passing = el("div", "ll-passing"), ticket = el("div", "ll-ticket");
     var hub = button("ll-hub", "Spin", function () { go(); });
     var closeB = button("ll-tool", "", function () { api.close(); }), soundB = button("ll-tool", "", function () { prefs.sound = !prefs.sound; store("prefs", prefs); sound.wake(); setTimeout(function () { sound.clack(1); }, 60); api.refresh(); });
-    closeB.append(icon("close"), "Close"); closeB.title = "Close the wheel on your screen. A result stays in chat."; top.append(closeB, soundB); [ring, face].forEach(function (c) { c.setAttribute("aria-hidden", "true"); });
+    closeB.append(icon("close"), "Close"); closeB.title = "Close the wheel on your screen. A result stays in chat.";
+    // which look: this screen's own business, nobody else hears about it
+    var faceBs = el("div", "ll-faces"); faceBs.setAttribute("role", "radiogroup"); faceBs.setAttribute("aria-label", "Look of the wheel, on your screen only");
+    Object.keys(FACES).forEach(function (k) { var b = button("ll-tool", FACES[k].name, function () { api.face(k); }); b.title = "How the wheel looks on your screen. Everyone still gets the same winner."; b.setAttribute("role", "radio"); b.dataset.face = k; faceBs.append(b); });
+    faceBs.addEventListener("keydown", function (e) { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); var ks = Object.keys(FACES), to = ks[(ks.indexOf(prefs.face) + (/Left|Up/.test(e.key) ? ks.length - 1 : 1)) % ks.length]; api.face(to); faceBs.querySelector("[data-face=" + to + "]").focus(); });
+    top.append(closeB, soundB, faceBs); face.setAttribute("aria-hidden", "true");
     ticket.hidden = true; ticket.setAttribute("role", "status");
-    disc.append(ring, face, hub, flap); spinbox.append(disc); arena.append(top, spinbox, passing, bits, ticket);
+    disc.append(face, hub); arena.append(top, disc, passing, ticket);
 
     /* the list everyone builds */
     var side = el("div", "ll-picks"), ptop = el("div", "ll-ptop"), h2 = el("h2"), clearB = button("ll-text", "Clear all", function () { undo = titles(); say(WHEEL + " cleared the wheel"); }), sub = el("p", "ll-sub");
@@ -786,97 +983,60 @@ var LAMPLIGHT_SETTINGS = {
       })(0);
     }
 
-    /* drawing */
-    var SKINS = {
-      "": [["#F3E7D3", "#20150B"], ["#E0603F", "#FFFFFF"], ["#2F6C74", "#FFFFFF"], ["#F4B65F", "#20150B"], ["#8C2F45", "#FFFFFF"], ["#A9C3A0", "#17210F"], ["#34466E", "#FFFFFF"], ["#F2947A", "#20150B"]],
-      anime: [["#FFE3EA", "#2A1033"], ["#F0678F", "#2A0A18"], ["#5A46A8", "#FFFFFF"], ["#FFC27A", "#2A1033"], ["#2D7F9E", "#FFFFFF"], ["#C9A2F2", "#2A1033"], ["#93305F", "#FFFFFF"], ["#8EDCD0", "#10292A"]]
-    };
-    function colour(i, n) { var c = SKINS[look.mode] || SKINS[""]; return c[n > 8 && i === n - 1 && n % 8 === 1 ? 3 : i % 8]; }
-    function prep(cv, s) { var d = Math.min(window.devicePixelRatio || 1, 2), c = cv.getContext("2d"); cv.width = cv.height = Math.round(s * d); c.setTransform(d, 0, 0, d, s * d / 2, s * d / 2); return c; }
-    function drawFace(list, winner) {
-      var c = prep(face, size), n = list.length, R = size / 2 * 0.868, seg = TAU / Math.max(n, 1), i;
-      if (!n) { for (i = 0; i < 12; i++) { c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R, i * TAU / 12, (i + 1) * TAU / 12); c.fillStyle = i % 2 ? "rgba(255,255,255,.05)" : "rgba(255,255,255,.085)"; c.fill(); } return; }
-      var inner = R * 0.27, width = R * 0.9 - inner, font = Math.max(8, Math.min(R * 0.1, seg * R * 0.52));
-      c.textBaseline = "middle"; c.textAlign = "right";
-      for (i = 0; i < n; i++) {
-        var paint = colour(i, n);
-        c.globalAlpha = winner != null && winner !== i ? 0.2 : 1;
-        c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R, i * seg, (i + 1) * seg); c.closePath(); c.fillStyle = paint[0]; c.fill();
-        c.save(); c.rotate((i + 0.5) * seg); c.fillStyle = paint[1];
-        label(c, list[i], R * 0.94, width, font, Math.min(3, Math.floor(seg * R * 0.6 / (font * 1.1)))); c.restore();
-      }
-      c.globalAlpha = 1;
-      var shade = c.createRadialGradient(0, 0, R * 0.2, 0, 0, R); shade.addColorStop(0, "rgba(0,0,0,.22)"); shade.addColorStop(0.35, "rgba(0,0,0,0)"); shade.addColorStop(0.93, "rgba(0,0,0,0)"); shade.addColorStop(1, "rgba(0,0,0,.25)");
-      c.fillStyle = shade; c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fill();
-      for (i = 0; i < n; i++) { c.beginPath(); c.arc(Math.cos(i * seg) * R * 0.985, Math.sin(i * seg) * R * 0.985, Math.max(1.4, Math.min(R * 0.013, seg * R * 0.12)), 0, TAU); c.fillStyle = "#fff"; c.fill(); }
-    }
-    function label(c, text, x, width, font, rows) {
-      function set(f) { c.font = "700 " + f + "px 'Hanken Grotesk', 'Segoe UI', sans-serif"; }
-      set(font);
-      var out2 = [""];
-      if (c.measureText(text).width > width && rows > 1) text.split(" ").forEach(function (w) { var l = out2[out2.length - 1], t = l ? l + " " + w : w; if (l && c.measureText(t).width > width && out2.length < rows) out2.push(w); else out2[out2.length - 1] = t; });
-      else { out2 = [text]; if (c.measureText(text).width > width) set(font = Math.max(font * 0.78, 8)); }
-      out2.forEach(function (l, i) {
-        if (c.measureText(l).width > width) { while (l.length > 1 && c.measureText(l + "\u2026").width > width) l = l.slice(0, -1); l = l.trim() + "\u2026"; }
-        c.fillText(l, x, (i - (out2.length - 1) / 2) * font * 1.1);
-      });
-    }
-    // the ring of bulbs: every other one at rest, chasing during a spin, all lit for the winner
-    var BULBS = 32;
-    function drawRing(step, all) {
-      var c = prep(ring, size), R = size / 2, i, bulb = getComputedStyle(box).getPropertyValue("--bulb").trim() || "#ffdcae";
-      c.beginPath(); c.arc(0, 0, R * 0.985, 0, TAU); c.fillStyle = getComputedStyle(box).getPropertyValue("--rim").trim() || "#1d1814"; c.fill(); c.lineWidth = Math.max(1, R * 0.004); c.strokeStyle = "rgba(255,255,255,.16)"; c.stroke();
-      c.beginPath(); c.arc(0, 0, R * 0.878, 0, TAU); c.fillStyle = "#0b0908"; c.fill();
-      for (i = 0; i < BULBS; i++) {
-        var a = (i + 0.5) * TAU / BULBS, on = all || (step == null ? i % 2 === 0 : (i - step + BULBS * 9) % 4 < 2);
-        c.beginPath(); c.arc(Math.cos(a) * R * 0.932, Math.sin(a) * R * 0.932, R * 0.0205, 0, TAU);
-        c.fillStyle = on ? bulb : "#4a3d31"; c.shadowColor = bulb; c.shadowBlur = on ? R * 0.06 : 0; c.fill(); c.shadowBlur = 0;
-      }
-    }
+    /* drawing: what a look is given on every frame, and when there are frames at all */
+    var F = { names: [], turn: 0, heat: [], step: 0, rest: 1, won: 0 }, hot = -1, going = false, laid = null, area = { u: 1, x: 0, y: 0, w: 0, h: 0 };
     function shown() { return view ? view.names : titles().concat(pending); }
-    function turnTo(a) { turn = a; face.style.transform = "rotate(" + a + "rad)"; }
-    function paint() {
-      if (!open) return;
-      size = Math.max(180, Math.floor(Math.min(spinbox.clientWidth, spinbox.clientHeight)));
-      disc.style.width = disc.style.height = size + "px"; disc.style.margin = -size / 2 + "px 0 0 " + -size / 2 + "px";
-      var e = shown(), done = view && view.done;
-      drawFace(e, done ? view.plan.winner : null); drawRing(null, done);
-      if (!view) turnTo(e.length ? -Math.PI / e.length : 0); else if (done) turnTo(view.plan.to);
+    function near(v, to, rate, dt) { return Math.abs(to - v) < 0.004 ? to : v + (to - v) * (1 - Math.exp(-rate * dt)); }
+    // u: how many px one unit of the look's 1440 x 1080 is here. The look sits in the middle; in a narrow window its empty sides go first
+    function measure() {
+      var w = arena.clientWidth, h = arena.clientHeight, f = FACES[prefs.face], u = Math.max(0.1, Math.min(w / f.needs[1], h / 1080)), d = Math.min(window.devicePixelRatio || 1, 2 / u), spare = h - 1080 * u;
+      area = { u: u, w: w, h: h, d: d, x: Math.min(Math.max((w - 1440 * u) / 2, -f.needs[0] * u), w - (f.needs[0] + f.needs[1]) * u), y: f.middle ? spare / 2 : Math.min(spare, Math.max(spare / 2, 60)) };
+      face.width = Math.round(w * d); face.height = Math.round(h * d);
+      box.style.setProperty("--u", u + "px"); box.style.setProperty("--ox", area.x + "px"); box.style.setProperty("--oy", area.y + "px");
     }
+    function rgb(name, def) { var m = /^#(..)(..)(..)$/.exec(getComputedStyle(box).getPropertyValue(name).trim()); return m ? m.slice(1).map(function (x) { return parseInt(x, 16); }) : def; }
+    // brings the picture in line with the list and the spin. again: the size, the font or the colours changed too
+    function paint(again) {
+      if (!open) return;
+      var list = shown(), key = prefs.face + "\n" + list.join("\n"), done = !!view && !!view.done, n = list.length;
+      if (!area.w) again = true;
+      if (again) { PAL.lamp = rgb("--lamp", PAL.lamp); PAL.dark = rgb("--lamp-ink", PAL.dark); measure(); }
+      if (again || key !== laid) { if (key !== laid) F.heat = []; laid = key; F.names = list.slice(); FACES[prefs.face].lay(c, F.names); }
+      going = !!view && !done;
+      if (done) F.turn = view.route.to; else if (!view || calm.matches) F.turn = n ? -Math.PI / n : 0;
+      hot = n ? under(F.turn, n) : -1;
+      box.classList.toggle("ll-called", done);
+      if (again && !ticket.hidden) fit();
+      wake();
+    }
+    function wake() { if (!raf) raf = requestAnimationFrame(frame); }
     function frame() {
-      cancelAnimationFrame(raf);
-      if (!open || !view) return;
-      var t = (performance.now() - view.t0) / 1000, p = view.plan, n = view.names.length;
-      if (calm.matches) { turnTo(p.to); return; }
-      turnTo(angleAt(p, t));
-      var i = under(turn, n);
-      if (i !== seen) {
-        if (seen >= 0) { kick = 1; if (!view.done) sound.clack(Math.pow(Math.min(1, Math.max(0, t / p.secs)), 2)); }
-        seen = i;
-        if (!view.done) passingName(view.names[i]);
-      } else kick *= 0.84;
-      flap.style.transform = "rotate(" + (-24 * kick).toFixed(2) + "deg)";
-      var step = Math.floor(t * (t < p.secs * 0.7 ? 14 : 7)) % BULBS;
-      if (!view.done && step !== lit) { lit = step; drawRing(BULBS - step); }
-      if (t < p.secs || kick > 0.01) raf = requestAnimationFrame(frame);
+      raf = 0; if (!open) return;
+      var now = performance.now(), dt = Math.min(0.05, (now - last) / 1000 || 0.016), n = F.names.length, moving = false, i, h; last = now; F.step = 0;
+      if (going && !calm.matches) { // with reduced motion the wheel stays where it is until the result is due, like everyone's
+        var t = (now - view.t0) / 1000, a = angleAt(view.route, t);
+        F.step = Math.max(0, a - angleAt(view.route, t - 1 / 60));
+        for (i = Math.min(n - 1, Math.floor(Math.max(0, a - F.turn) / (TAU / n))); i > 0; i--) F.heat[(under(a, n) + i) % n] = 1; // every name that went by lights, even between two frames
+        F.turn = a; moving = true;
+        if (under(a, n) !== hot) { hot = under(a, n); sound.clack(Math.pow(KIT.clamp(t / view.route.secs), 2)); if (FACES[prefs.face].caption) passingName(F.names[hot]); }
+      }
+      for (i = 0; i < n; i++) { h = i === hot ? 1 : near(F.heat[i] || 0, 0, 7, dt); if (h !== F.heat[i]) moving = true; F.heat[i] = h; }
+      var r = near(F.rest, going ? 0 : 1, 6, dt), w = near(F.won, view && view.done ? 1 : 0, 6, dt);
+      if (calm.matches) { r = 1; w = view && view.done ? 1 : 0; }
+      if (r !== F.rest || w !== F.won) moving = true; F.rest = r; F.won = w;
+      var q = area.d * area.u; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, face.width, face.height); c.globalAlpha = 1; c.setTransform(q, 0, 0, q, area.x * area.d, area.y * area.d);
+      FACES[prefs.face].draw(c, F);
+      if (moving) wake();
     }
     function passingName(t) { passing.className = "ll-passing"; fill(passing, el("span", "", t)); }
-    function burst(col) {
-      if (calm.matches) return;
-      var W = bits.width = arena.clientWidth, H = bits.height = arena.clientHeight, c = bits.getContext("2d"), a = arena.getBoundingClientRect(), b = disc.getBoundingClientRect(), ps = [], t0 = performance.now(), last = t0, cols = [col, "#ffffff", getComputedStyle(body).getPropertyValue("--lamp").trim()];
-      for (var i = 0; i < 90; i++) { var d = -Math.PI / 2 + (Math.random() - 0.5) * 3, v = 350 + Math.random() * 850; ps.push({ x: b.left - a.left + b.width / 2 + Math.cos(d) * b.width * 0.42, y: b.top - a.top + b.height / 2 + Math.sin(d) * b.height * 0.42, vx: Math.cos(d) * v * 0.7, vy: Math.sin(d) * v, r: Math.random() * 6, s: (Math.random() - 0.5) * 12, w: 5 + Math.random() * 5, h: 9 + Math.random() * 9, c: cols[i % 3] }); }
-      (function step(t) {
-        var dt = Math.min(0.04, (t - last) / 1000 || 0.016), age = (t - t0) / 1000; last = t; c.clearRect(0, 0, W, H);
-        if (age > 2.6 || !open) return;
-        c.globalAlpha = Math.min(1, (2.6 - age) / 0.8);
-        ps.forEach(function (p) { p.vx *= 1 - 1.5 * dt; p.vy += 950 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.s * dt; c.save(); c.translate(p.x, p.y); c.rotate(p.r); c.scale(Math.cos(p.r * 1.7), 1); c.fillStyle = p.c; c.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); c.restore(); });
-        requestAnimationFrame(step);
-      })(t0);
+    function quiet(t) { passing.className = "ll-passing ll-quiet"; passing.textContent = t; }
+    // the winner's name as large as the panel allows, with everything under it still in view
+    function fit() {
+      var name = ticket.querySelector("strong"), t = FACES[prefs.face].title, u = area.u; if (!name) return;
+      for (var s = t.max; s >= t.min; s -= 2) { name.style.fontSize = s * u + "px"; if (name.offsetHeight <= t.high * u && name.scrollWidth <= name.clientWidth + 1 && ticket.offsetHeight <= area.h - 80 * u) break; }
     }
     function showTicket(s) {
-      var inner = el("div"), acts = el("div", "ll-acts"), mineToSpin = may("WHO_CAN_SPIN"), stub = el("div", "ll-stub"), left = picks.length - (find(s.name) >= 0 ? 1 : 0);
-      ticket.style.setProperty("--hit", colour(s.plan.winner, s.names.length)[0]);
-      ticket.style.setProperty("--fit", s.name.length > 70 ? 0.42 : s.name.length > 42 ? 0.56 : s.name.length > 22 ? 0.76 : 1);
+      var inner = el("div"), acts = el("div", "ll-acts"), foot = el("div", "ll-foot"), mineToSpin = may("WHO_CAN_SPIN"), at = find(s.name), left = picks.length - (find(s.name) >= 0 ? 1 : 0);
       if (mineToSpin) {
         acts.append(button("btn btn-primary", "Spin again", function () { go(); }));
         if (find(s.name) >= 0 && left >= 2) acts.append(button("btn", "Take it off and spin again", function () { go(s.name); }));
@@ -888,9 +1048,12 @@ var LAMPLIGHT_SETTINGS = {
         acts.append(play);
       }
       acts.append(button("btn", "Done", function () { api.close(); })); // this screen only: the result stays in chat and under "Earlier"
-      stub.append(el("i"));
-      inner.append(el("small", "", same(s.name, CLIENT.name) ? "It's you!" : "The wheel picked"), el("strong", "", s.name), el("small", "", "1 of " + s.names.length + ", spun by " + (s.mine ? "you" : s.by) + (s.blank ? (s.told ? ". You joined mid-spin, so this is their word for it" : ". Waiting to hear the name") : s.unchecked ? ". This screen couldn't check the list" : "")), acts, stub);
-      fill(ticket, inner); ticket.hidden = false; passing.className = "ll-passing ll-quiet"; passing.textContent = "";
+      var whose = at < 0 || same(picks[at].by, s.name) ? "" : same(picks[at].by, CLIENT.name) ? "Your pick, " : picks[at].by ? picks[at].by + "\u2019s pick, " : "";
+      foot.append(el("p", "ll-by", whose + "1 of " + s.names.length + ", spun by " + (s.mine ? "you" : s.by) + (s.blank ? (s.told ? ". You joined mid-spin, so this is their word for it" : ". Waiting to hear the name") : s.unchecked ? ". This screen couldn't check the list" : "")), acts);
+      inner.append(el("p", "ll-lead", same(s.name, CLIENT.name) ? "It's you!" : "The wheel picked"), el("strong", "", s.name), foot);
+      var keys = s.mine && ticket.hidden && (document.activeElement === hub || document.activeElement === body);
+      fill(ticket, inner); ticket.hidden = false; quiet(""); fit();
+      if (keys && acts.firstChild) acts.firstChild.focus({ preventScroll: true }); // the hub it was on has gone
     }
 
     box.addEventListener("pointerdown", function () { byItself = false; clearTimeout(closer); });
@@ -900,22 +1063,29 @@ var LAMPLIGHT_SETTINGS = {
       isOpen: function () { return open; },
       open: function (auto) {
         byItself = !!auto; clearTimeout(closer);
-        if (!open) { open = true; box.hidden = false; place(function () { body.classList.add("ll-wheel-on"); }); if (!auto && !turning()) { view = null; ticket.hidden = true; } settle(); }
-        api.refresh(); seen = -1; frame();
+        if (!open) { open = true; box.hidden = false; place(function () { body.classList.add("ll-wheel-on"); }); if (!auto && !turning()) { view = null; ticket.hidden = true; } settle(); area.w = 0; }
+        api.refresh();
         if (!auto) (field.offsetParent ? field : closeB).focus({ preventScroll: true });
       },
       close: function () {
         if (!open) return;
-        open = false; box.hidden = true; place(function () { body.classList.remove("ll-wheel-on"); }); clearTimeout(closer); cancelAnimationFrame(raf);
+        open = false; box.hidden = true; place(function () { body.classList.remove("ll-wheel-on"); }); clearTimeout(closer); cancelAnimationFrame(raf); raf = 0;
         if (!turning()) { view = null; ticket.hidden = true; }
         settle();
       },
-      show: function (s) { api.busy = false; view = s; seen = -1; ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else { api.refresh(); frame(); } },
+      show: function (s) { api.busy = false; view = s; s.route = route(s.plan, s.names.length, FACES[prefs.face]); ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else api.refresh(); if (open && FACES[prefs.face].caption && !calm.matches) passingName(s.names[Math.max(0, hot)]); },
+      // the other look, also in the middle of a spin: same winner, same second
+      face: function (k) {
+        if (!has(FACES, k) || k === prefs.face) return;
+        prefs.face = k; store("prefs", prefs); if (view) view.route = route(view.plan, view.names.length, FACES[k]);
+        area.w = 0; api.refresh();
+      },
+      now: function () { return { face: prefs.face, names: F.names.slice(), turn: F.turn, route: view && view.route, going: going, done: !!view && !!view.done, unblurred: KIT.todo }; },
       win: function (s, quiet) {
         if (view !== s) return;
         api.refresh(); if (!open) return;
         showTicket(s); if (quiet) return;
-        burst(colour(s.plan.winner, s.names.length)[0]); sound.win(); frame();
+        sound.win();
         if (byItself && S.CLOSES_AFTER_SECONDS) closer = setTimeout(function () { if (byItself) api.close(); }, S.CLOSES_AFTER_SECONDS * 1000);
       },
       idle: function (msg) { api.busy = false; api.tell(msg); api.refresh(); },
@@ -925,27 +1095,28 @@ var LAMPLIGHT_SETTINGS = {
         if (undo && !picks.length) { var was = undo; tell.textContent = "Cleared. "; tell.append(button("btn btn-xs btn-default", "Put them back", function () { undo = null; tell.textContent = ""; add(was); })); }
         api.refresh();
       },
-      repaint: function () { paint(); },
+      repaint: function () { paint(true); },
       refresh: function () {
         $(".ll-open-wheel b").text(picks.length || "");
         if (!open) return;
-        var e = shown(), n = picks.length + pending.length, going = turning() && view === spin, can = may("WHO_CAN_SPIN"), edit = may("WHO_CAN_EDIT_THE_WHEEL"), done = view && view.done;
+        var e = shown(), n = picks.length + pending.length, busy = turning() && view === spin, can = may("WHO_CAN_SPIN"), edit = may("WHO_CAN_EDIT_THE_WHEEL"), done = view && view.done;
         soundB.textContent = ""; soundB.append(icon(prefs.sound ? "sound" : "mute"), prefs.sound ? "Sound on" : "Sound off"); soundB.setAttribute("aria-pressed", prefs.sound);
         soundB.title = prefs.sound && !sound.ready() ? "Your browser stays silent until you click or press a key on this page" : "";
-        hub.textContent = going ? "" : api.busy ? "\u2026" : done ? "Again" : "Spin"; hub.disabled = !can || going || api.busy || n < 2; hub.setAttribute("aria-label", "Spin the wheel for everyone");
+        Object.keys(FACES).forEach(function (k, i) { var on = k === prefs.face, b = faceBs.children[i]; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; box.classList.toggle("ll-look-" + k, on); });
+        hub.textContent = api.busy ? "\u2026" : "Spin"; hub.disabled = !can || busy || api.busy || n < 2; hub.tabIndex = done ? -1 : 0; hub.setAttribute("aria-label", "Spin the wheel for everyone");
         h2.textContent = n ? count(n, "pick") + " on the wheel" : "The wheel is empty";
         sub.textContent = !named() ? "Watching only. Type a name below to join in." : asking || !inStep && canAsk() ? "Catching up with the room\u2026" : !canAsk() ? "You can't chat here, so you can only watch." : blocked() ? "Still waiting for the room's list, so this can't spin yet." : unsure() ? "Nobody here has confirmed this list yet." : edit ? "The whole room shares this list." : "Moderators look after this list.";
-        clearB.hidden = !edit || !picks.length || going;
+        clearB.hidden = !edit || !picks.length || busy;
         field.placeholder = named() ? "Add a pick" : "Your name"; addB.textContent = named() ? "Add" : "Join in"; addrow.style.display = !named() || edit ? "" : "none";
         quick.style.display = edit ? "" : "none"; quicks.forEach(function (b) { var l = b.get().map(clean).filter(function (t) { return find(t) < 0; }); b.disabled = !l.length; b.hidden = !!b.last && (picks.length > 0 || !l.length); });
-        if (!view) { passing.className = "ll-passing ll-quiet"; passing.textContent = n > 1 ? (can ? "Everyone sees the same spin" : named() ? "Moderators spin this one" : "When someone spins, you'll see it here") : n ? "One more pick and it can spin" : "Everyone throw a pick in, then spin"; }
-        else if (going && calm.matches) passingName("Picking\u2026");
+        if (!view) quiet(n > 1 ? (can ? "Everyone sees the same spin" : named() ? "Moderators spin this one" : "When someone spins, you'll see it here") : n ? "One more pick and it can spin" : "Everyone throw a pick in, then spin");
+        else if (busy && calm.matches) quiet("Picking\u2026"); else if (busy && !FACES[prefs.face].caption) quiet("");
         var cur = titles(), hit = done ? view.name : null;
         fill(names, cur.concat(pending).map(function (t, i) {
-          var li = el("li", i >= cur.length ? "ll-wait" : hit && same(t, hit) ? "ll-hit" : ""), dot = el("i"), by = i < cur.length ? picks[i].by : "";
-          dot.style.background = colour(i, n)[0]; li.append(dot, el("span", "", t));
+          var li = el("li", i >= cur.length ? "ll-wait" : hit && same(t, hit) ? "ll-hit" : ""), by = i < cur.length ? picks[i].by : "";
+          li.append(el("span", "", t));
           if (by && !same(by, t)) li.append(el("small", "", same(by, CLIENT.name) ? "you" : by));
-          if (edit && !going) li.append(button("ll-x", "\u00D7", function () { take(t); }, "Take " + t + " off the wheel"));
+          if (edit && !busy) li.append(button("ll-x", "\u00D7", function () { take(t); }, "Take " + t + " off the wheel"));
           return li;
         }));
         var hitLi = names.querySelector(".ll-hit"); if (hitLi) names.scrollTop = Math.max(0, hitLi.offsetTop - names.offsetTop - names.clientHeight / 2);
@@ -955,7 +1126,7 @@ var LAMPLIGHT_SETTINGS = {
         paint();
       }
     };
-    if (window.ResizeObserver) new ResizeObserver(function () { if (open && Math.abs(Math.floor(Math.min(spinbox.clientWidth, spinbox.clientHeight)) - size) > 1) { paint(); if (view && !view.done) frame(); } }).observe(spinbox);
+    if (window.ResizeObserver) new ResizeObserver(function () { if (open && (arena.clientWidth !== area.w || arena.clientHeight !== area.h)) paint(true); }).observe(arena);
     return api;
   })();
   function queue() { return $("#queue > li").filter(function () { return $(this).data("media"); }); }
@@ -1061,7 +1232,7 @@ var LAMPLIGHT_SETTINGS = {
         var r = row("menuitemradio", look.mode === k, k ? m.name : "Everyday", "", function () { switchLook("mode", k); }, "ll-tick", sw); r.disabled = !okM; kids.push(r);
       });
       kids.push(el("h4", "", "Over the video, for the whole room"));
-      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, "", function () { switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
+      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, S.OVERLAYS[k].about, function () { switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
       kids.push(el("p", "", !named() ? "Type a guest name in chat to switch these." : okM || okO ? "Everyone in the room sees the change." : "Only moderators can switch these."));
       fill(looks, kids);
     }
@@ -1262,7 +1433,7 @@ var LAMPLIGHT_SETTINGS = {
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.LAMPLIGHT = {
-    wheel: wheel, plan: plan, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, set: set, videoOnly: videoOnly, bring: bring, switchLook: switchLook, shows: shows, sound: sound, prefs: prefs,
+    wheel: wheel, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, set: set, videoOnly: videoOnly, bring: bring, switchLook: switchLook, shows: shows, sound: sound, prefs: prefs,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();
