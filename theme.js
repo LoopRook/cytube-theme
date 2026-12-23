@@ -13,7 +13,8 @@ var LAMPLIGHT_SETTINGS = {
   SPIN_SECONDS: 7,                      // how long a spin lasts (each one varies by up to half a second)
   OPENS_FOR_EVERYONE: true,             // when someone spins, the wheel opens on every screen
   CLOSES_AFTER_SECONDS: 14,             // ...and closes by itself this long after the winner (0 = stays open)
-  SOUND_ON: true,                       // everyone can mute it for themselves
+  SOUND_ON: true,                       // whether people start with the sound on. Everyone can turn it off or change how loud it is for themselves
+  SOUND_VOLUME: "normal",               // how loud people start with: "quiet", "normal" or "loud"
   WHEEL_LOOK: "dial",                   // the look people start with: "dial" (Quiet dial) or "close" (Close-up). Each person can switch their own
 
   // The room remembers its mode in the channel's message (MOTD), as an invisible tag, whenever somebody allowed
@@ -24,7 +25,7 @@ var LAMPLIGHT_SETTINGS = {
   MODES: {
     anime: {
       name: "Anime night",
-      overlay: null,                    // null = leave the overlay alone, "show" or "big" = also turn on that one (see OVERLAYS), "" = turn it off
+      overlay: null,                    // null = leave the overlay alone, "show", "big" or "move" = also turn on that one (see OVERLAYS), "" = turn it off
       pictures: {
         backdrop: "",                   // behind the video and panels; shows in the space around the video. 1920 x 1080 or larger
         banner: "",                     // across the top of the playlist. About 800 x 300, it fades out downwards
@@ -37,10 +38,18 @@ var LAMPLIGHT_SETTINGS = {
   // Pictures over the video. Use a see-through PNG or SVG of 1920 x 1080: it covers the video exactly, at every size.
   // A picture is a file name in PICTURES_FROM, or a full https address.
   OVERLAYS: {
-    show: { name: "MST3K silhouettes", about: "As on the show", picture: "mst-a.png" },
-    big: { name: "MST3K big silhouettes", about: "Same seats, larger figures", picture: "mst-c.png" }
+    show: { name: "MST3K", about: "As on the show", picture: "mst-a.png" },
+    big: { name: "MST3K Pointing", about: "Larger figures, one of them pointing", picture: "mst-c.png" },
+    // "moving" is the folder with this one's pieces. The still picture shows until they are here, and for people whose computer is set to less movement
+    move: { name: "MST3K Moving", about: "The larger figures, moving a little", picture: "mst-c.png", moving: "moving/" }
   },
-  PICTURES_FROM: ""                     // the folder with those files, as an https address. Empty = the folder theme.js itself came from
+  PICTURES_FROM: "",                    // the folder with those files, as an https address. Empty = the folder theme.js itself came from.
+                                        // If theme.js is not called that, or lives apart from theme.css, fill this in
+
+  // How much MST3K Moving moves: "barely", "little", "lively" or "never". Or give the least and the most seconds from one movement to the next, for example [5, 15].
+  // Everybody needs the same setting to see the same thing: after a change, people see it once they reload the page.
+  MOVING_FIGURES: "lively",             // turning, nodding, leaning, laughing.   barely 20 to 60 s, little 8 to 30 s, lively 2.5 to 9 s
+  MOVING_ARM: "little"                  // the arm going up to point.   barely 8 to 15 min, little 3 to 6 min, lively 35 to 90 s
 };
 /* ==================== END OF SETTINGS ====================
 
@@ -165,8 +174,8 @@ var LAMPLIGHT_SETTINGS = {
     if ((m = /^The wheel picked (.+)!$/.exec(t))) return { kind: "won", name: m[1] };
     return { kind: "odd" };
   }
-  // The plain cinema seats are gone. Chat lines, the tag in the channel's message and settings that still name them mean "as on the show".
-  var OLD = { "seats": "show", "cinema seats": "show" };
+  // What the pictures were called before. Chat lines, the tag in the channel's message and settings may still say so.
+  var OLD = { "seats": "show", "cinema seats": "show", "mst3k silhouettes": "show", "mst3k big silhouettes": "big" };
   function overKey(k) { return k && !has(S.OVERLAYS, k) && has(OLD, low(k)) ? OLD[low(k)] : k; }
   function byName(set, name, kind) {
     for (var k in set) if (same(set[k].name, name)) return { kind: kind, key: k };
@@ -278,7 +287,7 @@ var LAMPLIGHT_SETTINGS = {
     if (m.kind === "spin") return start(user, m, time);
     keep({ m: m, user: user, time: time });
     change(m, user, time);
-    if (same(user, CLIENT.name)) pending = pending.filter(function (p) { return find(p) < 0; });
+    if (same(user, CLIENT.name)) { var came = m.kind === "add" ? m.items.map(clean).map(low) : []; pending = pending.filter(function (p) { return find(p) < 0 && came.indexOf(low(p)) < 0; }); }
     note(user, m); wheel.changed(); earlier(user);
     return "ok";
   }
@@ -289,6 +298,7 @@ var LAMPLIGHT_SETTINGS = {
   // A spin counts only if it names the list this screen can trust. Until there is one, the spin waits (see "catching up").
   function ends(time) { return time + plan(time, 2).secs * 1000 + 400; }
   function clock() { return Date.now() - (isFinite(lag) ? lag * 1000 : 0); } // about what CyTube's own clock says
+  function telling(time) { var l = (Date.now() - time) / 1000; if (l < lag) { lag = l; moving.clock(); } } // CyTube's clock, read off something that has just come in
   function hold(user, m, time) {
     keep({ m: m, user: user, time: time });
     note(user, { kind: "text", text: " is spinning the wheel. Checking the list with the room first" });
@@ -590,13 +600,24 @@ var LAMPLIGHT_SETTINGS = {
     if (newMode) setLook("mode", t.mode || "", t.at.mode, true);
     if (newOver) setLook("over", t.over || "", t.at.over);
   }
-  function address(file) { try { return new URL(file, S.PICTURES_FROM ? S.PICTURES_FROM.replace(/\/*$/, "/") : FROM).href; } catch (e) { return file; } }
+  function address(file) {
+    try {
+      var own = S.PICTURES_FROM, from = new URL(own || FROM, FROM), u;
+      if (own && !/\/$/.test(from.pathname)) from.pathname += "/";
+      u = new URL(file, from); if (own && !u.search && u.origin === from.origin) u.search = from.search;
+      return u.href;
+    } catch (e) { return file; }
+  }
+  var lost = bare(), stiff = bare(); // pictures, and pieces of the moving one, that didn't load on this screen: the menu says so
+  function look4(key, src) { var i = new Image(); i.onload = function () { delete lost[key]; }; i.onerror = function () { lost[key] = 1; menus(); }; i.src = src; }
   function setLook(kind, key, at, keepOverlay) {
     lookAt[kind] = at;
     if (kind === "over") {
       look.over = key = overKey(key);
       var o = S.OVERLAYS[key];
       over.hidden = !o; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : "";
+      if (o && o.picture) look4(key, address(o.picture));
+      moving.show(key, at);
     } else {
       if (look.mode) body.classList.remove("ll-mode-" + look.mode);
       look.mode = key;
@@ -606,10 +627,173 @@ var LAMPLIGHT_SETTINGS = {
         if (art[slot]) body.style.setProperty("--art-" + slot, "url(" + JSON.stringify(art[slot]) + ")"); else body.style.removeProperty("--art-" + slot);
       });
       if (m && typeof m.overlay === "string" && !keepOverlay) setLook("over", m.overlay, at);
-      wheel.repaint();
+      wheel.repaint("colours");
     }
     menus();
   }
+  /* ===== the picture that moves =====
+     Everybody sees the same movement at the same moment, and nothing is sent for it. Time, by CyTube's clock, is cut into
+     equal stretches, one movement in each. Which one, how far and when within its stretch comes from the stretch's number
+     alone, so every screen works out the same, also one that opens hours later. Between movements one timer waits; a
+     movement is a transform the browser carries out by itself. */
+  var moving = (function () {
+    // piece: [left, top, width, height, turning point x, y, the piece it hangs on], in pixels of the 1920 x 1080 picture
+    var PIECES = {
+      "seats": [0, 987, 1920, 93],
+      "man": [1655, 947, 119, 94, 1712, 1040], "man-head": [1677, 904, 48, 70, 1705, 960, "man"],
+      "arm": [1723, 907, 54, 134, 1752, 985, "man"], "forearm": [1717, 839, 52, 94, 1755, 920, "arm"],
+      "servo": [1561, 949, 57, 82, 1586, 1030], "servo-head": [1565, 908, 30, 61, 1583, 960, "servo"],
+      "crow": [1821, 975, 59, 56, 1853, 1030], "crow-head": [1823, 914, 68, 73, 1853, 979, "crow"]
+    };
+    // how large the movements are, how long they take, and the least and most seconds from one to the next
+    var FIGURES = { barely: [.6, 1.35, 20, 60], little: [1, 1, 8, 30], lively: [1.7, .8, 2.5, 9] };
+    var ARM = { barely: [1, 1, 480, 900], little: [1, 1, 180, 360], lively: [1, 1, 35, 90] };
+    var REST = [0, 0, 0, 1], DOWN = [-4, 172, 0, 1]; // a pose is [x, y, degrees, width]. At rest the pieces make up the still picture, arm raised
+    var OPENING = 4000, LANDING = 2500, GLIDE = 1200, EASE = "cubic-bezier(.45,.05,.35,1)";
+
+    // numbers that look random and are the same on every screen
+    function dice(n, salt) {
+      var a = Math.imul(n ^ Math.imul(salt, 0x9E3779B1), 0x85EBCA6B);
+      return function () { a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    }
+    // Each movement is a list of [seconds from its start, piece, pose, seconds it takes]. A figure stays as it is until its next one, as people do
+    var MOVES = [
+      [function (R) { return [[0, "servo-head", [0, 0, R.side(2, 4.5), .94], 1.3]]; },
+        function () { return [[0, "servo-head", [0, 1, 3.5, 1], .45], [.5, "servo-head", REST, .45], [1, "servo-head", [0, 1, 3, 1], .4], [1.45, "servo-head", REST, .7]]; },
+        function (R) { return [[0, "servo", [0, 0, R.side(.8, 1.8), 1], 1.9], [.3, "servo-head", REST, 1.6]]; }],
+      [function (R) { return [[0, "man-head", [0, 0, R.side(2, 4.5), 1], 1.4]]; },
+        function (R) { return [[0, "man", [0, 2.5, 0, 1], .9], [.95, "man", [0, 0, R.side(.4, 1.1), 1], 1.3], [1, "man-head", REST, 1.3]]; },
+        function (R) { var t = R.from(3, 5); return [[0, "man", [0, 0, -1.2, 1], 1.3], [.2, "man-head", [0, 0, -5, 1], 1.2], [1.2, "servo-head", [0, 0, 4.5, 1], 1], [t, "man", REST, 1.5], [t, "man-head", [0, 0, 1, 1], 1.4], [t + .6, "servo-head", REST, 1.3]]; }],
+      [function (R) { return [[0, "crow-head", [0, 0, R.side(3, 6.5), 1], 1.1]]; },
+        function () { return [[0, "crow-head", [0, 0, -5, 1], .3], [.32, "crow-head", REST, .24], [.58, "crow-head", [0, 0, -4, 1], .24], [.84, "crow-head", REST, .24], [1.1, "crow-head", [0, 0, -3, 1], .24], [1.36, "crow-head", REST, .7]]; },
+        function (R) { return [[0, "crow", [0, 0, R.side(.8, 1.8), 1], 1.7], [.3, "crow-head", [0, 0, R.side(0, 2), 1], 1.5]]; }]
+    ];
+    function lower(at) { return [[at, "forearm", [0, 0, 7, 1], 1], [at + .1, "arm", DOWN, 1.4], [at + .5, "man-head", REST, 1.4]]; }
+    function point(R) {
+      var hold = R.from(3.5, 6.5), twice = R.from(0, 1) < .5, jab = [0, 0, -4, 1];
+      return [[0, "forearm", [0, 0, 9, 1], 0], [.05, "arm", REST, 1.25], [.3, "man-head", [0, 0, 3, 1], 1.2], [.7, "forearm", REST, .8], [1.9, "forearm", jab, .3], [2.25, "forearm", REST, .35]]
+        .concat(twice ? [[2.7, "forearm", jab, .3], [3.05, "forearm", REST, .35]] : [], lower(hold));
+    }
+    // whose turn: never the same figure twice in a row. Every 8th is drawn freely, those between keep clear of both neighbours
+    function whose(n) {
+      var k = n - n % 8, f = Math.floor(dice(k, 3)() * 3), end = Math.floor(dice(k + 8, 3)() * 3);
+      for (var i = k + 1; i <= n; i++) { var can = [0, 1, 2].filter(function (x) { return x !== f && (i % 8 < 7 || x !== end); }); f = can[Math.floor(dice(i, 3)() * can.length)]; }
+      return f;
+    }
+
+    /* The timetable. Two rows: the figures' small movements, and the arm. In a row, gap = the length of a stretch, play = how far
+       a start may stray in it, reach = the longest a movement can last, all in ms. It has always been running, so the only thing
+       that depends on when the picture was put on is the opening: it stands like the still for 4 seconds, then falls in. */
+    var on = 0, rows = [];
+    function row(v, table, usual, least, salt, touches, make) {
+      if (v === "never") return null;
+      var own = Array.isArray(v) && v[0] >= least && v[1] >= v[0], t = has(table, v) ? table[v] : table[usual], a = own ? +v[0] : t[2], b = own ? +v[1] : t[3];
+      return { size: t[0], slow: t[1], gap: (a + b) * 500, play: (b - a) * 500, reach: 8000 * t[1], salt: salt, touches: touches, make: make };
+    }
+    function timetable(at) {
+      on = at;
+      rows = [row(S.MOVING_FIGURES, FIGURES, "lively", 1, 1, ["servo", "servo-head", "man", "man-head", "crow", "crow-head"], function (n, R) { return MOVES[whose(n)][Math.floor(R.from(0, 3))](R); }),
+        row(S.MOVING_ARM, ARM, "little", 15, 2, ["arm", "forearm", "man-head"], function (n, R) { return point(R); })];
+    }
+    function steps(list, at, size, slow) {
+      return list.map(function (s) { var p = s[2]; return { at: at + s[0] * slow * 1000, piece: s[1], to: p === DOWN ? p : [p[0] * size, p[1] * size, p[2] * size, 1 - (1 - p[3]) * size], ms: s[3] * slow * 1000 }; });
+    }
+    function startOf(w, n) { return (n + .5) * w.gap + (dice(n, w.salt + 10)() - .5) * w.play; }
+    function stretch(w, n) { // everything that happens because of stretch n
+      var r = dice(n, w.salt); function from(a, b) { return a + r() * (b - a); }
+      return steps(w.make(n, { from: from, side: function (a, b) { return (r() < .5 ? -1 : 1) * from(a, b); } }), startOf(w, n), w.size, w.slow);
+    }
+    // the last thing asked of a piece up to a time (or strictly before it)
+    function latest(piece, t, before) {
+      var best = null;
+      rows.forEach(function (w) {
+        if (!w || w.touches.indexOf(piece) < 0) return;
+        for (var n = Math.floor(t / w.gap) + 1; n >= 0 && !(best && startOf(w, n) + w.reach < best.at); n--) stretch(w, n).forEach(function (s) {
+          if (s.piece === piece && (before ? s.at < t : s.at <= t) && (!best || s.at > best.at)) best = s;
+        });
+      });
+      return best;
+    }
+    function ease(x) { // where the browser's own curve is at x
+      function b(p, q, u) { return 3 * p * u * (1 - u) * (1 - u) + 3 * q * u * u * (1 - u) + u * u * u; }
+      for (var lo = 0, hi = 1, i = 0; i < 30; i++) { var m = (lo + hi) / 2; if (b(.45, .35, m) < x) lo = m; else hi = m; }
+      return b(.05, 1, lo);
+    }
+    function idle(piece) { return piece === "arm" ? DOWN : piece === "forearm" ? [0, 0, 7, 1] : REST; }
+    function pose(piece, t, before) { // how a piece stands at a time, also halfway through a movement
+      var s = latest(piece, t, before); if (!s) return idle(piece);
+      var x = s.ms ? (t - s.at) / s.ms : 1; if (x >= 1) return s.to;
+      var a = pose(piece, s.at, true), k = ease(x); return s.to.map(function (v, i) { return a[i] + (v - a[i]) * k; });
+    }
+    function dueAfter(t) { // when something next happens
+      var best = Infinity;
+      rows.forEach(function (w) { if (w) for (var n = Math.max(0, Math.floor((t - w.reach) / w.gap) - 1); startOf(w, n) < best; n++) stretch(w, n).forEach(function (s) { if (s.at > t) best = Math.min(best, s.at); }); });
+      return best;
+    }
+
+    /* on the page */
+    var host0 = el("div"), host = null, stage, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
+    function css(p) { return "translate(" + p[0] + "px," + p[1] + "px) rotate(" + p[2] + "deg) scale(" + p[3] + ",1)"; }
+    function shift(k, from, to, ms, gone, curve) {
+      var e = parts[k]; if (runs[k]) runs[k].cancel(); runs[k] = null; e.style.transform = to;
+      if (ms > gone && from !== to) { runs[k] = e.animate([{ transform: from }, { transform: to }], { duration: ms, easing: curve, fill: "backwards" }); runs[k].startTime = performance.now() - gone; } // pinned to the clock: left to itself it starts whenever the browser is ready. "backwards": the frame being drawn can be a little older than that
+    }
+    function put(s, now) { shift(s.piece, css(pose(s.piece, s.at, true)), css(s.to), s.ms, now - s.at, EASE); }
+    function place() { // everything as it should be this very moment, movements under way included
+      var now = clock(); Object.keys(parts).forEach(function (k) { var s = latest(k, now); if (s) put(s, now); else shift(k, "", css(idle(k)), 0, 0); });
+      done = now; wait();
+    }
+    function glide(ms) { // from however it stands to where it should be by then, without a jump
+      clearTimeout(timer); base = clock() - performance.now(); due = 0;
+      var then = clock() + ms; Object.keys(parts).forEach(function (k) { shift(k, getComputedStyle(parts[k]).transform, css(pose(k, then)), ms, 0, "ease-in-out"); });
+      timer = setTimeout(safe(place), ms);
+    }
+    function begin() {
+      var left = on + OPENING - clock(); clearTimeout(timer); due = 0; base = clock() - performance.now();
+      if (left > 0) timer = setTimeout(safe(begin), Math.min(left, OPENING)); else glide(Math.max(GLIDE, left + LANDING));
+    }
+    function wait() { clearTimeout(timer); due = dueAfter(done); timer = setTimeout(safe(tick), Math.max(0, Math.min(due - clock(), 60000))); }
+    function tick() {
+      var now = clock(); if (now < due) return wait();
+      if (now - due > 1500) return glide(GLIDE); // the computer slept
+      Object.keys(parts).forEach(function (k) { var s = latest(k, now); if (s && s.at > done) put(s, now); });
+      done = now; wait();
+    }
+    function fit() { if (host) stage.style.transform = "scale(" + (parseFloat(getComputedStyle(host).width) || 0) / 1920 + ")"; } // not clientWidth: that is rounded
+    function stop() {
+      run++; clearTimeout(timer); if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
+    }
+    // The still picture is up already. It gives way once every piece is here, and stays if one can't be had
+    function start() {
+      stop(); var o = S.OVERLAYS[key], mine = run; if (!o || !o.moving || calm.matches || !window.ResizeObserver || !host0.animate || !Image.prototype.decode) return;
+      var pics = {}, names = Object.keys(PIECES);
+      Promise.all(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + k + ".png"); return i.decode(); })).then(function () {
+        if (mine !== run) return;
+        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage);
+        names.forEach(function (k) {
+          var p = PIECES[k], box = stage; pics[k].style.cssText = "left:" + p[0] + "px;top:" + p[1] + "px;width:" + p[2] + "px;height:" + p[3] + "px";
+          if (p.length > 4) { box = parts[k] = el("div", "ll-mv-joint"); box.style.transformOrigin = p[4] + "px " + p[5] + "px"; (parts[p[6]] || stage).append(box); }
+          box.append(pics[k]);
+        });
+        over.append(host); fit(); size = new ResizeObserver(fit); size.observe(host); over.style.backgroundImage = "none"; menus();
+        if (!document.hidden) begin();
+      }).catch(function () { if (mine === run) giveUp(); });
+    }
+    function still() { var o = S.OVERLAYS[key]; stop(); over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
+    function giveUp() { stiff[key] = 1; still(); menus(); } // whatever goes wrong with the moving one, the still one is what people see
+    function safe(fn) { return function () { try { fn(); } catch (e) { giveUp(); } }; }
+    document.addEventListener("visibilitychange", safe(function () { if (!host) return; if (document.hidden) clearTimeout(timer); else if (due) place(); else begin(); }));
+    if (calm.addEventListener) calm.addEventListener("change", function () { if (key) setLook("over", key, lookAt.over); });
+    return {
+      show: function (k, at) { key = k; safe(function () { timetable(at > joinedAt ? at : 0); start(); })(); },
+      // the page has learned more about CyTube's clock
+      clock: safe(function () { if (!host || document.hidden) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
+      info: function () { return { up: !!host, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
+      pose: pose, timetable: timetable, pieces: Object.keys(PIECES).slice(1),
+      starts: function (r, a, b) { var w = rows[r], o = []; if (w) for (var n = Math.floor(a / w.gap); startOf(w, n) < b; n++) if (startOf(w, n) >= a) o.push([startOf(w, n), r ? "arm" : whose(n)]); return o; }
+    };
+  })();
+
   function switchLook(kind, key) {
     var set = kind === "mode" ? S.MODES : S.OVERLAYS;
     if (kind === "over") key = overKey(key);
@@ -677,12 +861,13 @@ var LAMPLIGHT_SETTINGS = {
       if (window.LASTCHAT) LASTCHAT.name = "";
     }
     var p = el("p"), who = el("b", "", user), say1 = "";
-    if (m.kind === "add") {
-      if (current.add && current.add.user === user && current.add.p === box.lastElementChild) { current.add.items = current.add.items.concat(m.items); p = current.add.p; p.textContent = ""; current.rows--; }
-      else current.add = { user: user, items: m.items, p: p };
-      var all = current.add.items; p.append(who, " added ", el("b", "", all.slice(0, 3).join(", ")), all.length > 3 ? " and " + (all.length - 3) + " more" : "");
-      say1 = user + " added " + count(all.length, "pick");
-    } else if (m.kind === "take") p.append(who, " took off ", el("b", "", m.items.slice(0, 3).join(", ")), m.items.length > 3 ? " and " + (m.items.length - 3) + " more" : "");
+    if (m.kind === "add" || m.kind === "take") { // a long list takes several lines: they read as one
+      var run = current[m.kind], verb = m.kind === "add" ? " added " : " took off ", all = m.items;
+      if (run && run.user === user && run.p === box.lastElementChild) { all = run.items.concat(all); p = run.p; p.textContent = ""; current.rows--; }
+      current[m.kind] = { user: user, items: all, p: p };
+      p.append(who, verb, el("b", "", all.slice(0, 3).join(", ")), all.length > 3 ? " and " + (all.length - 3) + " more" : "");
+      if (m.kind === "add") say1 = user + " added " + count(all.length, "pick");
+    }
     else if (m.kind === "clear") p.append(who, " cleared the wheel");
     else if (m.kind === "spin") { p.append(who, " is spinning " + count(m.n, "pick")); current.spin = p; }
     else if (m.kind === "won") {
@@ -700,37 +885,65 @@ var LAMPLIGHT_SETTINGS = {
 
   /* ===== sound: made here, nothing recorded =====
      Browsers keep a page silent until somebody clicks or types in it, so until then this quietly does nothing. */
-  var prefs = $.extend({ sound: S.SOUND_ON, auto: S.OPENS_FOR_EVERYONE, face: S.WHEEL_LOOK }, load("prefs", {}));
+  var LEVELS = { quiet: 0.35, normal: 1, loud: 2 }, CLACK = 1.05, FANFARE = 1.13; // "normal" is as loud as Edge played it before there was a choice
+  var prefs = $.extend({ sound: S.SOUND_ON, volume: S.SOUND_VOLUME, auto: S.OPENS_FOR_EVERYONE, face: S.WHEEL_LOOK }, load("prefs", {}));
+  if (!has(LEVELS, prefs.volume)) prefs.volume = has(LEVELS, S.SOUND_VOLUME) ? S.SOUND_VOLUME : "normal";
   var sound = (function () {
-    var ac = null, hiss = null, out1;
-    function wake() {
+    var ac = null, hiss = null, out1, asked = 0, clicks = 0, trouble = "", mark = null;
+    // The last step keeps the loudest moments rounded instead of clipped. It is a fixed curve and not the browser's own
+    // compressor: Firefox's compressor swallows a short click that follows silence (1/19 of the energy of Edge's).
+    var ROOM = 4;
+    function make() {
+      ac = new (window.AudioContext || window.webkitAudioContext)(); asked = performance.now(); mark = null;
+      var end = ac.createWaveShaper(), curve = new Float32Array(4097), i, x, y;
+      for (i = 0; i < curve.length; i++) { x = (i / 2048 - 1) * ROOM; y = Math.abs(x); curve[i] = (y < 0.7 ? y : 0.7 + 0.28 * Math.tanh((y - 0.7) / 0.28)) * (x < 0 ? -1 : 1); }
+      end.curve = curve; end.connect(ac.destination); out1 = ac.createGain(); out1.connect(end); level();
+      hiss = ac.createBuffer(1, Math.round(ac.sampleRate * 0.6), ac.sampleRate);
+      for (var d = hiss.getChannelData(0), k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+      ac.onstatechange = function () { wheel.refresh(); };
+    }
+    function level() { if (out1) out1.gain.value = LEVELS[prefs.volume] / ROOM; }
+    // a press that should have started the sound, and a while later it still isn't running, or its clock stands still
+    function stuck() { return performance.now() - asked > 1500 && (ac.state !== "running" || frozen()); }
+    function frozen() { return !!mark && mark.ac === ac && performance.now() - mark.at > 600 && ac.currentTime === mark.time; }
+    function wake(unasked) { // unasked: not because of a press, so starting afresh would be no use
       if (!prefs.sound) return;
       try {
-        if (!ac) {
-          ac = new (window.AudioContext || window.webkitAudioContext)();
-          var c = ac.createDynamicsCompressor(); c.connect(ac.destination); out1 = ac.createGain(); out1.gain.value = 0.8; out1.connect(c);
-          hiss = ac.createBuffer(1, ac.sampleRate * 0.6, ac.sampleRate);
-          for (var d = hiss.getChannelData(0), i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-        }
-        if (ac.state === "suspended") { var p = ac.resume(); if (p && p.catch) p.catch(function () {}); }
-      } catch (e) { ac = null; }
+        if (ac && !unasked && (ac.state === "closed" || stuck())) { var was = ac; ac = null; was.onstatechange = null; if (was.state !== "closed") was.close().catch(function () {}); }
+        if (!ac) make();
+        if (ac.state !== "running") { var p = ac.resume(); if (p && p.catch) p.catch(function (e) { trouble = String(e); }); setTimeout(function () { wheel.refresh(); }, 900); }
+      } catch (e) { ac = null; trouble = String(e); }
     }
-    ["pointerdown", "keydown"].forEach(function (ev) { document.addEventListener(ev, wake, true); });
-    function on() { return prefs.sound && ac && ac.state === "running"; }
+    // Browsers differ in which of these counts as the press that allows sound, so each of them tries
+    ["pointerdown", "mousedown", "pointerup", "touchend", "click", "keydown"].forEach(function (ev) { document.addEventListener(ev, function () { if (!on()) wake(); }, true); });
+    function on() { return !!prefs.sound && !!ac && ac.state === "running" && !frozen(); }
+    // Notes start a moment ahead: the clock a page can read runs behind the one the sound is made by, and a click that starts in the past is cut short
+    function soonest() { return ac.currentTime + 0.025; }
     function shape(node, t, vol, len, attack) { var g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + (attack || 0.001)); g.gain.exponentialRampToValueAtTime(0.0001, t + len); node.connect(g); g.connect(out1); }
     function noise(t, freq, q, vol, len, type) { var s = ac.createBufferSource(), f = ac.createBiquadFilter(); s.buffer = hiss; f.type = type || "bandpass"; f.frequency.value = freq; f.Q.value = q; s.connect(f); shape(f, t, vol, len); s.start(t, Math.random() * 0.3, len + 0.02); }
     function tone(t, freq, vol, len, type, attack, bend) { var o = ac.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, t); if (bend) o.frequency.exponentialRampToValueAtTime(bend, t + len); shape(o, t, vol, len, attack); o.start(t); o.stop(t + len + 0.02); }
     return {
-      wake: wake, ready: on,
+      wake: wake, ready: on, level: level,
+      // "on", "off", "waiting" (just asked the browser) or "blocked" (the browser hasn't let this page make a sound)
+      state: function () { return !prefs.sound ? "off" : on() ? "on" : ac && ac.state !== "running" && performance.now() - asked < 800 ? "waiting" : "blocked"; },
+      // a spin is starting: if sound should be on and isn't, try, and look again shortly
+      check: function () {
+        if (!prefs.sound) return;
+        if (!on() && (ac || navigator.userActivation && navigator.userActivation.hasBeenActive)) wake(true);
+        if (ac) mark = { ac: ac, at: performance.now(), time: ac.currentTime };
+        setTimeout(function () { wheel.refresh(); }, 900);
+      },
+      // for finding out why somebody hears nothing: LAMPLIGHT.sound.info()
+      info: function () { return { wanted: !!prefs.sound, volume: prefs.volume, state: ac ? ac.state : "never started", running: on(), clock: ac ? +ac.currentTime.toFixed(2) : null, rate: ac ? ac.sampleRate : null, clicksMade: clicks, pressed: navigator.userActivation ? navigator.userActivation.hasBeenActive : "unknown", trouble: trouble }; },
       // a flap slapping past a peg: a sharp click, a woody knock, and more weight as the wheel slows
-      clack: function (slow) { if (!on()) return; var t = ac.currentTime; noise(t, 2600 - 900 * slow, 1.2, 0.5 + 0.35 * slow, 0.028 + 0.02 * slow); tone(t, 420 - 130 * slow, 0.22 + 0.3 * slow, 0.05 + 0.05 * slow, "triangle", 0.001, 160); },
+      clack: function (slow) { if (!on()) return; clicks++; var t = soonest(), v = CLACK; noise(t, 2600 - 900 * slow, 1.2, (0.5 + 0.35 * slow) * v, 0.028 + 0.02 * slow); tone(t, 420 - 130 * slow, (0.22 + 0.3 * slow) * v, 0.05 + 0.05 * slow, "triangle", 0.001, 160); },
       win: function () {
         if (!on()) return;
-        var t = ac.currentTime + 0.04;
-        [[0, 392], [0.13, 392], [0.26, 523.25], [0.42, 659.25], [0.62, 783.99]].forEach(function (n, i) { var l = i === 4 ? 1.3 : 0.24; tone(t + n[0], n[1], 0.13, l, "sawtooth", 0.015); tone(t + n[0], n[1] * 1.004, 0.1, l, "sawtooth", 0.015); tone(t + n[0], n[1] / 2, 0.12, l, "triangle", 0.015); });
-        [523.25, 659.25, 1046.5].forEach(function (f) { tone(t + 0.62, f, 0.07, 1.4, "sawtooth", 0.02); });
-        [1568, 2093, 2637, 3136].forEach(function (f, i) { tone(t + 0.7 + i * 0.07, f, 0.09, 0.7, "sine"); });
-        noise(t + 0.62, 6500, 0.4, 0.22, 0.55, "highpass");
+        var t = soonest() + 0.02, v = FANFARE;
+        [[0, 392], [0.13, 392], [0.26, 523.25], [0.42, 659.25], [0.62, 783.99]].forEach(function (n, i) { var l = i === 4 ? 1.3 : 0.24; tone(t + n[0], n[1], 0.13 * v, l, "sawtooth", 0.015); tone(t + n[0], n[1] * 1.004, 0.1 * v, l, "sawtooth", 0.015); tone(t + n[0], n[1] / 2, 0.12 * v, l, "triangle", 0.015); });
+        [523.25, 659.25, 1046.5].forEach(function (f) { tone(t + 0.62, f, 0.07 * v, 1.4, "sawtooth", 0.02); });
+        [1568, 2093, 2637, 3136].forEach(function (f, i) { tone(t + 0.7 + i * 0.07, f, 0.09 * v, 0.7, "sine"); });
+        noise(t + 0.62, 6500, 0.4, 0.22 * v, 0.55, "highpass");
       }
     };
   })();
@@ -757,6 +970,7 @@ var LAMPLIGHT_SETTINGS = {
       c.quadraticCurveTo(x(r0, H(r0)), y(r0, H(r0)), x(r0, H(r0) - q0 / r0), y(r0, H(r0) - q0 / r0)); c.arc(0, 0, r0, H(r0) - q0 / r0, L(r0) + q0 / r0, true);
       c.quadraticCurveTo(x(r0, L(r0)), y(r0, L(r0)), x(r0 + q0, L(r0 + q0)), y(r0 + q0, L(r0 + q0))); c.closePath();
     },
+    TINY: 11, // the smallest a name on a very full wheel may get
     // break a title into lines that fit a slice: the largest size that fits, then evened out; shortened only as a last resort
     lay: function (c, text, o) { // o: r (outer edge of the text), width, seg, max, min, rows, weight
       function wrap(w) { var out = [""]; text.split(" ").forEach(function (word) { var l = out[out.length - 1], t = l ? l + " " + word : word; if (l && c.measureText(t).width > w) out.push(word); else out[out.length - 1] = t; }); return out; }
@@ -771,48 +985,84 @@ var LAMPLIGHT_SETTINGS = {
       }
       KIT.font(c, o.min, o.weight); var cut = text;
       while (cut.length > 1 && c.measureText(cut + "\u2026").width > o.width) cut = cut.slice(0, -1);
-      cut = cut.trim() + "\u2026"; return { lines: [cut], size: o.min, w: c.measureText(cut).width };
+      cut = cut.trim() + "\u2026"; w = c.measureText(cut).width;
+      if (o.min <= space(w)) return { lines: [cut], size: o.min, w: w };
+      // very full wheels: at that size it would run into its neighbours near the middle. Smaller first, and only then shorter
+      for (s = o.min; s >= KIT.TINY; s -= 0.5) { KIT.font(c, s, o.weight); w = c.measureText(text).width; if (w <= o.width && s <= space(w)) return { lines: [text], size: s, w: w }; }
+      KIT.font(c, KIT.TINY, o.weight); var room = Math.min(o.width, o.r - KIT.TINY / (0.86 * 2 * Math.tan(o.seg / 2))), a = 1, z = text.length;
+      function short(n) { return text.slice(0, n).replace(/[\uD800-\uDBFF]$/, "").trim() + "\u2026"; }
+      while (a < z) { k = Math.ceil((a + z) / 2); if (c.measureText(short(k)).width <= room) a = k; else z = k - 1; }
+      cut = short(a); return { lines: [cut], size: KIT.TINY, w: c.measureText(cut).width };
     },
     // write a laid-out title along its slice. rest = 1 turns names on the far side the right way up; 0 leaves them fixed to the wheel
     write: function (c, l, mid, r, rest, alpha, weight) {
       KIT.font(c, l.size, weight); c.textBaseline = "middle";
-      function put(flip, a) {
-        if (a <= 0.01) return; c.save(); c.globalAlpha = a; c.rotate(mid); c.translate(r, 0); if (flip) c.rotate(Math.PI); c.textAlign = flip ? "left" : "right";
-        l.lines.forEach(function (t, i) { c.fillText(t, 0, (i - (l.lines.length - 1) / 2) * l.size * 1.14 + l.size * 0.04); }); c.restore();
-      }
+      function put(flip, a) { if (a <= 0.01) return; c.save(); c.globalAlpha = a; c.rotate(mid); c.translate(r, 0); KIT.rows(c, l, flip); c.restore(); }
       if (Math.cos(mid) < -0.01) { put(false, alpha * (1 - rest)); put(true, alpha * rest); } else put(false, alpha);
     },
+    rows: function (c, l, flip) { if (flip) c.rotate(Math.PI); c.textAlign = flip ? "left" : "right"; l.lines.forEach(function (t, i) { c.fillText(t, 0, (i - (l.lines.length - 1) / 2) * l.size * 1.14 + l.size * 0.04); }); },
     // how blurred things are when the rim moves this many px in a sixtieth of a second: 0 sharp, 1 a full smear
     blur: function (px) { return KIT.smooth((px - 20) / 40); },
-    // Blurred names are costly to draw, so each is made once, as three small pictures (short, middle and long smear) in each ink,
-    // a few at a time while the page is idle. A spin then only places pictures. Names already made are kept when the list changes.
-    LONG: [12, 30, 80], made: {}, job: 0, todo: 0,
-    prepare: function (laid, weight, inks) {
-      var old = KIT.made, now = {}, todo = [], job = ++KIT.job, tag = weight + "/" + inks.join("/") + "/";
-      laid.forEach(function (l) { var key = tag + l.size.toFixed(1) + l.lines.join("|"); l.g = now[key] = now[key] || old[key] || []; if (!l.g.length) todo.push(l); }); KIT.made = now;
-      (function some() { if (job !== KIT.job) return; var t = performance.now(); while (todo.length && performance.now() - t < 5) KIT.bake(todo.shift(), weight, inks); KIT.todo = todo.length; if (todo.length) setTimeout(some, 8); })();
-    },
-    bake: function (l, weight, inks) {
-      var f = l.size > 30 ? 0.5 : 1, tall = l.lines.length * l.size * 1.14 + l.size * 0.3;
-      KIT.LONG.forEach(function (long, k) {
-        var m = Math.ceil(long / 5), first, i;
-        inks.forEach(function (ink, j) {
-          var v = document.createElement("canvas"), c = v.getContext("2d"); v.w = l.w + 12; v.h = tall + long; v.up = tall / 2 + long; v.width = Math.ceil(v.w * f); v.height = Math.ceil(v.h * f); c.scale(f, f);
-          if (!first) { first = v; c.fillStyle = "rgb(" + ink + ")"; for (i = 0; i < m; i++) { c.save(); c.translate(v.w - 6, v.up - long * i / m); KIT.write(c, l, 0, 0, 0, Math.min(1, 1.7 / m), weight); c.restore(); } }
-          else { c.drawImage(first, 0, 0, v.w, v.h); c.globalCompositeOperation = "source-in"; c.fillStyle = "rgb(" + ink + ")"; c.fillRect(0, 0, v.w, v.h); }
-          (l.g[j] = l.g[j] || [])[k] = v;
+    // Writing a hundred turned names afresh for every frame is what makes a wheel stutter. So every name is drawn once, sharp and as a
+    // short, middle and long smear, onto a few large sheets, in small steps while nothing else is happening. A spin then only places pieces of those sheets.
+    LONG: [0, 12, 30, 80], job: 0, todo: 0,
+    prepare: function (laid, weight, inks, wait) {
+      var job = ++KIT.job, set = { sheets: [], done: [] }, steps = [], W = 2048, dpr = window.devicePixelRatio || 1;
+      var fine = Math.min(2, Math.max(1, 1.5 * dpr * window.innerHeight / 1080)); // sharp ones a little larger than they are shown, so turning them costs nothing you can see
+      [0, 3, 2, 1].forEach(function (kind) {
+        var long = KIT.LONG[kind], m = Math.ceil(long / 5) || 1, x = 0, y = 0, high = 0, cells = [], pair = set.sheets[kind] = [];
+        laid.forEach(function (l) {
+          l.set = set; l.at = l.at || [];
+          (kind || l.lines.length < 2 ? [false] : [false, true]).forEach(function (flip) { // names of several lines need a picture of their own for the far side
+            var tall = l.lines.length * l.size * 1.14 + l.size * 0.3, f = !kind ? fine : l.size > 30 ? 0.5 : 1, fy = !kind ? fine : Math.max(0.25, f * [1, 1, 0.5, 0.25][kind]); // a smear needs little detail along its length
+            var p = { l: l, flip: flip, w: l.w + 12, h: tall + long, up: tall / 2 + long, fx: f, fy: fy }, w = Math.ceil(p.w * f) + 2, h = Math.ceil(p.h * fy) + 2;
+            if (x + w > W && x) { x = 0; y += high; high = 0; } p.x = x; p.y = y; x += w; high = Math.max(high, h); cells.push(p); l.at[flip ? 4 : kind] = p;
+          });
         });
+        function sheet() { var v = document.createElement("canvas"); v.width = W; v.height = Math.max(1, y + high); return v; }
+        steps.push([0, function () { pair[0] = sheet(); pair.c = pair[0].getContext("2d"); pair.c.fillStyle = "rgb(" + inks[0] + ")"; pair.c.textBaseline = "middle"; }]);
+        cells.forEach(function (p) {
+          steps.push([m, function () {
+            var c = pair.c, i; KIT.font(c, p.l.size, weight); c.globalAlpha = kind ? Math.min(1, 1.7 / m) : 1;
+            for (i = 0; i < m; i++) { c.save(); c.translate(p.x, p.y); c.scale(p.fx, p.fy); c.translate(p.w - 6, p.up - long * i / m); KIT.rows(c, p.l, p.flip); c.restore(); }
+          }]);
+        });
+        steps.push([40, function () { var v = pair[1] = sheet(), c = v.getContext("2d"); c.drawImage(pair[0], 0, 0); c.globalCompositeOperation = "source-in"; c.fillStyle = "rgb(" + inks[1] + ")"; c.fillRect(0, 0, v.width, v.height); pair.c = null; set.done[kind] = true; }]);
       });
+      KIT.todo = steps.length;
+      function some() {
+        if (job !== KIT.job) return;
+        for (var t = performance.now(), n = 0; steps.length && n < 80 && performance.now() - t < 4;) { var s = steps.shift(); n += s[0]; s[1](); }
+        KIT.todo = steps.length; if (steps.length) setTimeout(some, 6);
+      }
+      setTimeout(some, wait || 0);
     },
-    // place a moving name; false when it is slow enough to be written sharp. The smear shortens as the wheel slows, so names are sharp before they can be read
+    // place one picture of a name with its outer end at r; false while it isn't ready
+    place: function (c, l, kind, ink, mid, r, alpha, turned) {
+      var p = l.at && l.at[kind], k = kind === 4 ? 0 : kind; if (!p || !l.set.done[k]) return false;
+      if (alpha <= 0.01) return true;
+      c.save(); c.globalAlpha = alpha; c.rotate(mid); if (turned) { c.translate(r - l.w / 2, 0); c.rotate(Math.PI); c.translate(l.w / 2 - r, 0); }
+      c.drawImage(l.set.sheets[k][ink], p.x, p.y, p.w * p.fx, p.h * p.fy, r - p.w + 6, -p.up, p.w, p.h); c.restore(); return true;
+    },
+    // a name on a wheel that turns slowly enough to read. lit: how far it has gone from the first ink to the second. under: keep the first ink full beneath it
+    sharp: function (c, l, mid, r, rest, alpha, lit, under) {
+      if (!l.set || !l.set.done[0]) return false;
+      function put(flip, a) {
+        var two = flip && l.lines.length > 1, kind = two ? 4 : 0;
+        if (lit < 0.99) KIT.place(c, l, kind, 0, mid, r, under ? a : a * (1 - lit), flip && !two);
+        if (lit > 0.02) KIT.place(c, l, kind, 1, mid, r, a * lit, flip && !two);
+      }
+      if (Math.cos(mid) < -0.01) { put(false, alpha * (1 - rest)); put(true, alpha * rest); } else put(false, alpha);
+      return true;
+    },
+    // place a moving name; false when it is slow enough to be read. The smear shortens as the wheel slows, so names are sharp before they can be read
     smear: function (c, l, ink, mid, r, px, b, alpha) {
-      var long = px * b, v = long >= 5 && l.g && l.g[ink] && l.g[ink][long < 20 ? 0 : long < 50 ? 1 : 2]; if (!v) return false;
-      c.save(); c.globalAlpha = alpha; c.rotate(mid); c.drawImage(v, r - v.w + 6, -v.up, v.w, v.h); c.restore(); return true;
+      var long = px * b; return long >= 5 && KIT.place(c, l, long < 20 ? 1 : long < 50 ? 2 : 3, ink, mid, r, alpha);
     }
   };
 
   /* turns(n, winner): laps of the list in a spin. lay(c, names): fit the names. draw(c, s): one picture of
-     s = { names, turn, heat (how lit each name still is), step (turn in a sixtieth of a second), rest and won (0 to 1) }.
+     s = { names, turn, heat (how lit each name still is), step (turn in a sixtieth of a second), rest and won (0 to 1), moving }.
      needs: the strip across the 1440 that has to stay in view in a narrow window. title: the winner's largest and smallest letters. */
   var FACES = {
     dial: (function () { // Quiet dial: one dark dial, fine marks, one light. The result is set in the middle of it
@@ -820,10 +1070,11 @@ var LAMPLIGHT_SETTINGS = {
       return {
         name: "Quiet dial", caption: true, needs: [205, 1030], title: { max: 148, min: 44, high: 330 },
         turns: function () { return 5; }, // four to five whole turns, wherever the winner sits
-        lay: function (c, names) {
+        drop: function () { laid = []; },
+        lay: function (c, names, wait) {
           var seg = TAU / Math.max(1, names.length);
           laid = names.map(function (t) { return KIT.lay(c, t, { r: R * 0.885, width: R * 0.6, seg: seg, max: Math.max(19, Math.min(46, 12 + seg * 30)), min: names.length > 24 ? 17 : 21, rows: 3, weight: 550 }); });
-          KIT.prepare(laid, 550, [SOFT, PAL.ink]);
+          KIT.prepare(laid, 550, [SOFT, PAL.ink], wait); return laid;
         },
         draw: function (c, s) {
           var n = s.names.length, seg = TAU / Math.max(1, n), i, a, k, face = 1 - s.won, b = KIT.blur(s.step * R), LAMP = PAL.lamp;
@@ -834,10 +1085,9 @@ var LAMPLIGHT_SETTINGS = {
           g = c.createLinearGradient(0, -R, 0, R); g.addColorStop(0, "rgba(255,255,255,.26)"); g.addColorStop(0.5, "rgba(255,255,255,.07)"); g.addColorStop(1, "rgba(255,255,255,.04)"); c.lineWidth = 1.5; c.strokeStyle = g; c.stroke();
           if (n) {
             // lamplight on the slice at the pointer
-            for (i = 0; i < n; i++) if (s.heat[i] > 0.02 && face > 0.01) {
-              g = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.93); g.addColorStop(0, "rgba(" + LAMP + ",0)"); g.addColorStop(1, "rgba(" + LAMP + "," + 0.2 * s.heat[i] * face + ")");
-              c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * 0.925, i * seg + s.turn, (i + 1) * seg + s.turn); c.closePath(); c.fillStyle = g; c.fill();
-            }
+            g = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.93); g.addColorStop(0, "rgba(" + LAMP + ",0)"); g.addColorStop(1, "rgba(" + LAMP + ",.2)"); c.fillStyle = g;
+            for (i = 0; i < n; i++) if (s.heat[i] > 0.02 && face > 0.01) { c.globalAlpha = s.heat[i] * face; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * 0.925, i * seg + s.turn, (i + 1) * seg + s.turn); c.closePath(); c.fill(); }
+            c.globalAlpha = 1;
             // fine marks round the edge, a longer one where slices meet
             var per = Math.max(2, Math.round(240 / n)), hair = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.92); hair.addColorStop(0, "rgba(255,255,255,0)"); hair.addColorStop(0.35, "rgba(255,255,255,.1)"); hair.addColorStop(1, "rgba(255,255,255,.16)");
             if (b) { c.globalAlpha = b; c.beginPath(); c.arc(0, 0, R * 0.965, 0, TAU); c.lineWidth = R * 0.02; c.strokeStyle = "#29292c"; c.stroke(); } // marks run together at speed
@@ -853,8 +1103,9 @@ var LAMPLIGHT_SETTINGS = {
             if (n > 1 && face > 0.01) { c.globalAlpha = face * (1 - 0.7 * b); c.lineWidth = 1; c.strokeStyle = hair; c.beginPath(); for (i = 0; i < n; i++) ray(i * seg + s.turn, R * 0.24, R * 0.92); c.stroke(); }
             c.globalAlpha = 1;
             // names: grey, and white while they are at the pointer
-            for (i = 0; i < n; i++) {
+            for (i = 0; i < n && face > 0.01; i++) {
               a = (i + 0.5) * seg + s.turn; if (KIT.smear(c, laid[i], s.heat[i] > 0.5 ? 1 : 0, a, R * 0.885, s.step * R, b, face)) continue;
+              if ((s.moving || s.won) && KIT.sharp(c, laid[i], a, R * 0.885, s.rest, face * (1 - 0.6 * b), s.heat[i], true)) continue;
               c.fillStyle = KIT.mix(SOFT, PAL.ink, s.heat[i]); KIT.write(c, laid[i], a, R * 0.885, s.rest, face * (1 - 0.6 * b), 550);
             }
           }
@@ -871,10 +1122,11 @@ var LAMPLIGHT_SETTINGS = {
         turns: function (n, w) { // about ninety names go by, however many there are and wherever the winner sits
           var t = Math.max(1, Math.round((90 + w + 0.5) / n)); return t * n - w < 60 ? t + 1 : t;
         },
-        lay: function (c, names) {
+        drop: function () { laid = []; },
+        lay: function (c, names, wait) {
           var n = Math.max(1, names.length); k = Math.max(1, Math.round(40 / n)); // short lists repeat round the rim, so the wheel is always full
           laid = names.map(function (t) { return KIT.lay(c, t, { r: R1 - 56, width: 610, seg: TAU / (n * k), max: Math.min(54, 2000 / (n * k)), min: Math.min(30, 1400 / (n * k)), rows: 2, weight: 650 }); });
-          KIT.prepare(laid, 650, [SOFT, PAL.dark]);
+          KIT.prepare(laid, 650, [SOFT, PAL.dark], wait); return laid;
         },
         draw: function (c, s) {
           var n = s.names.length, slots = Math.max(1, n) * k, seg = TAU / slots, turn = s.turn / k, step = s.step / k, b = KIT.blur(step * 900), i, lit = 0;
@@ -892,7 +1144,8 @@ var LAMPLIGHT_SETTINGS = {
             var mid = KIT.off(i, seg, turn); if (Math.abs(mid) > 0.95) continue;
             var h = b ? near(mid - lit) : near(mid), g = 1 + 0.1 * h * (1 - b), ink = (0.25 + 0.75 * away(mid)) * (h > 0.5 ? 1 : 0.8) * (1 - 0.6 * s.won);
             if (KIT.smear(c, laid[i % n], h > 0.5 ? 1 : 0, mid, R1 - 56, step * 900, b, ink)) continue;
-            c.save(); c.rotate(mid); c.translate(R1 - 56, 0); c.scale(g, g); c.rotate(-mid); c.fillStyle = KIT.mix(SOFT, PAL.dark, h); KIT.write(c, laid[i % n], mid, 0, 0, ink * (1 - 0.6 * b), 650); c.restore();
+            c.save(); c.rotate(mid); c.translate(R1 - 56, 0); c.scale(g, g); c.rotate(-mid);
+            if (!s.moving || !KIT.sharp(c, laid[i % n], mid, 0, 0, ink * (1 - 0.6 * b), h)) { c.fillStyle = KIT.mix(SOFT, PAL.dark, h); KIT.write(c, laid[i % n], mid, 0, 0, ink * (1 - 0.6 * b), 650); } c.restore();
           }
           // the mark
           c.translate(R1 + 34, 0); c.beginPath(); c.moveTo(0, 0); c.lineTo(15, -9); c.lineTo(15, 9); c.closePath(); c.lineJoin = "round"; c.lineWidth = 6; c.fillStyle = c.strokeStyle = "#f5f5f7"; c.globalAlpha = 1 - s.won; c.fill(); c.stroke();
@@ -909,13 +1162,30 @@ var LAMPLIGHT_SETTINGS = {
     box.id = "ll-wheel"; box.hidden = true; box.setAttribute("aria-label", "The wheel");
     var arena = el("div", "ll-arena"), top = el("div", "ll-wtop"), disc = el("div", "ll-disc"), face = el("canvas", "ll-face"), c = face.getContext("2d"), passing = el("div", "ll-passing"), ticket = el("div", "ll-ticket");
     var hub = button("ll-hub", "Spin", function () { go(); });
-    var closeB = button("ll-tool", "", function () { api.close(); }), soundB = button("ll-tool", "", function () { prefs.sound = !prefs.sound; store("prefs", prefs); sound.wake(); setTimeout(function () { sound.clack(1); }, 60); api.refresh(); });
+    var closeB = button("ll-tool", "", function () { api.close(); }), soundB = button("ll-tool", "", function () { if (silent) { silent = false; setTimeout(sample, 300); } else vol.hidden = !vol.hidden; api.refresh(); }), silent = false;
+    // the press itself already lets the sound in, before the click arrives, so what the button said is noted at the press
+    ["pointerdown", "keydown"].forEach(function (ev) { soundB.addEventListener(ev, function () { silent = soundB.classList.contains("ll-stuck"); }); });
     closeB.append(icon("close"), "Close"); closeB.title = "Close the wheel on your screen. A result stays in chat.";
-    // which look: this screen's own business, nobody else hears about it
-    var faceBs = el("div", "ll-faces"); faceBs.setAttribute("role", "radiogroup"); faceBs.setAttribute("aria-label", "Look of the wheel, on your screen only");
-    Object.keys(FACES).forEach(function (k) { var b = button("ll-tool", FACES[k].name, function () { api.face(k); }); b.title = "How the wheel looks on your screen. Everyone still gets the same winner."; b.setAttribute("role", "radio"); b.dataset.face = k; faceBs.append(b); });
-    faceBs.addEventListener("keydown", function (e) { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); var ks = Object.keys(FACES), to = ks[(ks.indexOf(prefs.face) + (/Left|Up/.test(e.key) ? ks.length - 1 : 1)) % ks.length]; api.face(to); faceBs.querySelector("[data-face=" + to + "]").focus(); });
-    top.append(closeB, soundB, faceBs); face.setAttribute("aria-hidden", "true");
+    // one of a few: arrow keys move between them
+    function choices(cls, label, keys, text, now, pick) {
+      var g = el("div", cls); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label);
+      keys.forEach(function (k) { var b = button("ll-tool", text(k), function () { pick(k); }); b.setAttribute("role", "radio"); b.dataset.is = k; g.append(b); });
+      g.addEventListener("keydown", function (e) { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); var to = keys[(keys.indexOf(now()) + (/Left|Up/.test(e.key) ? keys.length - 1 : 1)) % keys.length]; pick(to); g.querySelector("[data-is=" + to + "]").focus(); });
+      g.mark = function () { [].forEach.call(g.children, function (b) { var on = b.dataset.is === now(); b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; }); };
+      return g;
+    }
+    // how loud, and which look: this screen's own business, nobody else hears about it
+    var LOUD = { off: "Off", quiet: "Quiet", normal: "Normal", loud: "Loud" };
+    function loudness() { return prefs.sound ? prefs.volume : "off"; }
+    function sample() { [0, 110, 260].forEach(function (ms, i) { setTimeout(function () { sound.clack(i / 2); }, ms); }); }
+    var vol = choices("ll-vol", "Sound of the wheel, on your screen only", Object.keys(LOUD), function (k) { return LOUD[k]; }, loudness, function (k) {
+      prefs.sound = k !== "off"; if (prefs.sound) prefs.volume = k; store("prefs", prefs); sound.wake(); sound.level(); setTimeout(sample, 60); api.refresh();
+    });
+    vol.hidden = true; vol.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); vol.hidden = true; api.refresh(); soundB.focus(); } });
+    var soundBox = el("div", "ll-sound"); soundBox.append(soundB, vol);
+    var faceBs = choices("ll-faces", "Look of the wheel, on your screen only", Object.keys(FACES), function (k) { return FACES[k].name; }, function () { return prefs.face; }, function (k) { api.face(k); });
+    [].forEach.call(faceBs.children, function (b) { b.title = "How the wheel looks on your screen. Everyone still gets the same winner."; });
+    top.append(closeB, soundBox, faceBs); face.setAttribute("aria-hidden", "true");
     ticket.hidden = true; ticket.setAttribute("role", "status");
     disc.append(face, hub); arena.append(top, disc, passing, ticket);
 
@@ -929,9 +1199,37 @@ var LAMPLIGHT_SETTINGS = {
     var autoRow = el("button", "ll-row"); autoRow.type = "button"; autoRow.setAttribute("role", "switch"); autoRow.append(el("span", "", "Open when someone spins"), el("i", "ll-switch"));
     autoRow.addEventListener("click", function () { prefs.auto = !prefs.auto; store("prefs", prefs); api.refresh(); });
     ptop.append(h2, clearB); addrow.append(field, addB); side.append(ptop, sub, addrow, quick, names, tell, pastP, autoRow); box.append(arena, side);
-    function quickB(text, get) { var b = button("btn btn-sm btn-default", text, function () { add(get()); }); b.get = get; quick.append(b); return b; }
-    var quicks = [quickB("Everyone here", function () { return people(); }), quickB("The playlist", function () { return queue().map(function () { return $(this).data("media").title; }).get(); })];
+    function quickB(text, get, fn) { var b = button("btn btn-sm btn-default", text, fn || function () { add(get()); }); b.get = get; quick.append(b); return b; }
+    var quicks = [quickB("Everyone here", function () { return people(); }), quickB("The playlist", function () { return playlist().all; }, fromPlaylist)];
     var lastB = quickB("Last time's list", function () { var l = load("last", null); return l ? titles(l.picks) : []; }); lastB.last = true; quicks.push(lastB);
+    var againB = button("btn btn-sm btn-default", "Reshuffle", reshuffle), swapping = false; quick.append(againB);
+    /* A playlist can hold thousands and the wheel holds 100. Whoever presses the button draws a random part of it on their own screen, and
+       what they drew goes through chat as ordinary "added" lines. So everybody ends up with the same ones, and nobody else has to draw. */
+    function some(from, n) { from = from.slice(); for (var i = 0; i < n && i < from.length; i++) { var j = i + Math.floor(Math.random() * (from.length - i)), t = from[i]; from[i] = from[j]; from[j] = t; } return from.slice(0, n); }
+    function sorted() { // what is on the wheel from the playlist, what was added otherwise, and what is on the playlist only
+      var pl = playlist(), now = shown(), on = new Set(now.map(low));
+      return { on: now.filter(function (t) { return pl.has.has(low(t)); }), own: now.filter(function (t) { return !pl.has.has(low(t)); }), off: pl.all.filter(function (t) { return !on.has(low(t)); }), all: pl.all.length };
+    }
+    function drew(n, of) { api.tell("A random " + n + " of the playlist\u2019s " + of + " titles. Reshuffle draws others."); }
+    function fromPlaylist() {
+      var s = sorted(), space = MAX - s.on.length - s.own.length;
+      if (s.off.length <= space) add(s.off); else { add(some(s.off, space)); drew(space, s.all); }
+    }
+    // picks that aren't on the playlist stay, the rest make way for titles that aren't on the wheel now
+    function reshuffle() {
+      if (swapping || api.busy || turning() || !may("WHO_CAN_EDIT_THE_WHEEL")) return;
+      fresh(); flush(); undo = null;
+      var s = sorted(), space = MAX - s.own.length, next = some(s.off, space), stay = some(s.on, space - next.length), gone = s.on.filter(function (t) { return stay.indexOf(t) < 0; });
+      if (!next.length) return;
+      if (!s.own.length && !stay.length) say(WHEEL + " cleared the wheel"); else if (gone.length) lines(WHEEL + " took ", gone, " off the wheel").forEach(function (l) { say(l); });
+      swapping = true; api.tell("Drawing others\u2026"); api.refresh();
+      (function ready() { // the new ones go out once the old ones are off everybody's wheel
+        if (waiting || out.length) return setTimeout(ready, 80);
+        swapping = false;
+        if (gone.some(function (t) { return find(t) >= 0; })) return api.refresh(); // chat didn't take it, and has said so
+        add(next); flush(); drew(next.length + stay.length, s.all);
+      })();
+    }
 
     // one per line; a single line of three or more short comma-separated names counts as a list too
     function split(text) {
@@ -966,7 +1264,7 @@ var LAMPLIGHT_SETTINGS = {
     function turning() { return !!spin && !spin.done; }
     // "off": take this one off and spin what's left, in a single line
     function go(off) {
-      if (!may("WHO_CAN_SPIN") || turning() || api.busy) return;
+      if (!may("WHO_CAN_SPIN") || turning() || api.busy || swapping) return;
       var saw = inStep && !unsure() ? null : titles().concat(pending).join("\n");
       if (inStep && blocked()) ask(true); else if (inStep && unsure()) askAgain(); // nobody has confirmed my list yet, so check before the room sees a spin of it
       flush();
@@ -984,7 +1282,7 @@ var LAMPLIGHT_SETTINGS = {
     }
 
     /* drawing: what a look is given on every frame, and when there are frames at all */
-    var F = { names: [], turn: 0, heat: [], step: 0, rest: 1, won: 0 }, hot = -1, going = false, laid = null, area = { u: 1, x: 0, y: 0, w: 0, h: 0 };
+    var F = { names: [], turn: 0, heat: [], step: 0, rest: 1, won: 0, moving: false }, hot = -1, going = false, laid = null, laidAt = -1e9, stale = false, aheadTimer, fitTimer, area = { u: 1, x: 0, y: 0, w: 0, h: 0 };
     function shown() { return view ? view.names : titles().concat(pending); }
     function near(v, to, rate, dt) { return Math.abs(to - v) < 0.004 ? to : v + (to - v) * (1 - Math.exp(-rate * dt)); }
     // u: how many px one unit of the look's 1440 x 1080 is here. The look sits in the middle; in a narrow window its empty sides go first
@@ -995,14 +1293,22 @@ var LAMPLIGHT_SETTINGS = {
       box.style.setProperty("--u", u + "px"); box.style.setProperty("--ox", area.x + "px"); box.style.setProperty("--oy", area.y + "px");
     }
     function rgb(name, def) { var m = /^#(..)(..)(..)$/.exec(getComputedStyle(box).getPropertyValue(name).trim()); return m ? m.slice(1).map(function (x) { return parseInt(x, 16); }) : def; }
+    // fits the names and has their pictures made, unless that is already done for exactly these
+    function fitNames(list, wait) {
+      PAL.lamp = rgb("--lamp", PAL.lamp); PAL.dark = rgb("--lamp-ink", PAL.dark);
+      var key = prefs.face + PAL.dark + "\n" + list.join("\n"); if (key === laid && !stale) return;
+      if (key !== laid) F.heat = []; laid = key; laidAt = performance.now(); stale = false; F.names = list.slice(); FACES[prefs.face].lay(c, F.names, wait);
+    }
+    // while the wheel is closed: have the pictures ready before somebody else's spin opens it
+    function ahead() { clearTimeout(aheadTimer); if (prefs.auto && picks.length > 1) aheadTimer = setTimeout(function () { if (!open) fitNames(shown()); }, 1200); }
     // brings the picture in line with the list and the spin. again: the size, the font or the colours changed too
     function paint(again) {
-      if (!open) return;
-      var list = shown(), key = prefs.face + "\n" + list.join("\n"), done = !!view && !!view.done, n = list.length;
-      if (!area.w) again = true;
-      if (again) { PAL.lamp = rgb("--lamp", PAL.lamp); PAL.dark = rgb("--lamp-ink", PAL.dark); measure(); }
-      if (again || key !== laid) { if (key !== laid) F.heat = []; laid = key; F.names = list.slice(); FACES[prefs.face].lay(c, F.names); }
-      going = !!view && !done;
+      if (!open) { if (again) { stale = true; ahead(); } return; }
+      var list = shown(), done = !!view && !!view.done, n = list.length;
+      if (!area.w || again) { again = true; measure(); }
+      going = !!view && !done; clearTimeout(fitTimer);
+      if (!view && !again && !stale && performance.now() - laidAt < 160 && list.join("\n") !== F.names.join("\n")) { fitTimer = setTimeout(paint, 170); return; } // a long list is coming in, line after line
+      if (list.join("\n") !== F.names.join("\n") || !going || stale === "colours") fitNames(list, going ? 0 : 250); // a font that comes in during a spin waits until it is over
       if (done) F.turn = view.route.to; else if (!view || calm.matches) F.turn = n ? -Math.PI / n : 0;
       hot = n ? under(F.turn, n) : -1;
       box.classList.toggle("ll-called", done);
@@ -1012,15 +1318,15 @@ var LAMPLIGHT_SETTINGS = {
     function wake() { if (!raf) raf = requestAnimationFrame(frame); }
     function frame() {
       raf = 0; if (!open) return;
-      var now = performance.now(), dt = Math.min(0.05, (now - last) / 1000 || 0.016), n = F.names.length, moving = false, i, h; last = now; F.step = 0;
-      if (going && !calm.matches) { // with reduced motion the wheel stays where it is until the result is due, like everyone's
+      var now = performance.now(), dt = Math.min(0.05, (now - last) / 1000 || 0.016), n = F.names.length, moving = false, i, h; last = now; F.step = 0; F.moving = going && !calm.matches;
+      if (F.moving) { // with reduced motion the wheel stays where it is until the result is due, like everyone's
         var t = (now - view.t0) / 1000, a = angleAt(view.route, t);
         F.step = Math.max(0, a - angleAt(view.route, t - 1 / 60));
         for (i = Math.min(n - 1, Math.floor(Math.max(0, a - F.turn) / (TAU / n))); i > 0; i--) F.heat[(under(a, n) + i) % n] = 1; // every name that went by lights, even between two frames
         F.turn = a; moving = true;
         if (under(a, n) !== hot) { hot = under(a, n); sound.clack(Math.pow(KIT.clamp(t / view.route.secs), 2)); if (FACES[prefs.face].caption) passingName(F.names[hot]); }
       }
-      for (i = 0; i < n; i++) { h = i === hot ? 1 : near(F.heat[i] || 0, 0, 7, dt); if (h !== F.heat[i]) moving = true; F.heat[i] = h; }
+      for (i = 0; i < n; i++) { h = i === hot ? 1 : calm.matches ? 0 : near(F.heat[i] || 0, 0, 7, dt); if (h !== F.heat[i]) moving = true; F.heat[i] = h; }
       var r = near(F.rest, going ? 0 : 1, 6, dt), w = near(F.won, view && view.done ? 1 : 0, 6, dt);
       if (calm.matches) { r = 1; w = view && view.done ? 1 : 0; }
       if (r !== F.rest || w !== F.won) moving = true; F.rest = r; F.won = w;
@@ -1042,7 +1348,7 @@ var LAMPLIGHT_SETTINGS = {
         if (find(s.name) >= 0 && left >= 2) acts.append(button("btn", "Take it off and spin again", function () { go(s.name); }));
         else if (find(s.name) >= 0 && may("WHO_CAN_EDIT_THE_WHEEL")) { var gone = button("btn", "Take it off", function () { say(enc(WHEEL + " took " + s.name + " off the wheel")); gone.disabled = true; gone.textContent = "Taken off"; }); acts.append(gone); }
       }
-      var li = queue().filter(function () { return same(clean($(this).data("media").title), s.name); }).first();
+      var li = playlist().has.has(low(clean(s.name))) ? queue().filter(function () { return same(clean($(this).data("media").title), s.name); }).first() : $();
       if (li.length && li.data("uid") !== PL_CURRENT && window.hasPermission("playlistmove")) {
         var play = button("btn", "Play it next", function () { socket.emit("moveMedia", { from: li.data("uid"), after: PL_CURRENT }); play.disabled = true; play.textContent = "Up next"; });
         acts.append(play);
@@ -1056,7 +1362,7 @@ var LAMPLIGHT_SETTINGS = {
       if (keys && acts.firstChild) acts.firstChild.focus({ preventScroll: true }); // the hub it was on has gone
     }
 
-    box.addEventListener("pointerdown", function () { byItself = false; clearTimeout(closer); });
+    box.addEventListener("pointerdown", function (e) { byItself = false; clearTimeout(closer); if (!vol.hidden && !soundBox.contains(e.target)) { vol.hidden = true; api.refresh(); } });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open && !$(".modal.in").length) { e.preventDefault(); api.close(); } });
     var api = {
       box: box, busy: false, split: split, add: add, go: go, take: take, flush: flush,
@@ -1069,14 +1375,15 @@ var LAMPLIGHT_SETTINGS = {
       },
       close: function () {
         if (!open) return;
-        open = false; box.hidden = true; place(function () { body.classList.remove("ll-wheel-on"); }); clearTimeout(closer); cancelAnimationFrame(raf); raf = 0;
+        open = false; box.hidden = true; vol.hidden = true; place(function () { body.classList.remove("ll-wheel-on"); }); clearTimeout(closer); cancelAnimationFrame(raf); raf = 0;
         if (!turning()) { view = null; ticket.hidden = true; }
         settle();
       },
-      show: function (s) { api.busy = false; view = s; s.route = route(s.plan, s.names.length, FACES[prefs.face]); ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else api.refresh(); if (open && FACES[prefs.face].caption && !calm.matches) passingName(s.names[Math.max(0, hot)]); },
+      show: function (s) { api.busy = false; view = s; sound.check(); s.route = route(s.plan, s.names.length, FACES[prefs.face]); ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else api.refresh(); if (open && FACES[prefs.face].caption && !calm.matches) passingName(s.names[Math.max(0, hot)]); },
       // the other look, also in the middle of a spin: same winner, same second
       face: function (k) {
         if (!has(FACES, k) || k === prefs.face) return;
+        FACES[prefs.face].drop(); laid = null; stale = "colours"; // the other look's pictures are let go
         prefs.face = k; store("prefs", prefs); if (view) view.route = route(view.plan, view.names.length, FACES[k]);
         area.w = 0; api.refresh();
       },
@@ -1095,20 +1402,27 @@ var LAMPLIGHT_SETTINGS = {
         if (undo && !picks.length) { var was = undo; tell.textContent = "Cleared. "; tell.append(button("btn btn-xs btn-default", "Put them back", function () { undo = null; tell.textContent = ""; add(was); })); }
         api.refresh();
       },
-      repaint: function () { paint(true); },
+      repaint: function (why) { stale = why || true; paint(true); },
       refresh: function () {
         $(".ll-open-wheel b").text(picks.length || "");
-        if (!open) return;
+        if (!open) return ahead();
         var e = shown(), n = picks.length + pending.length, busy = turning() && view === spin, can = may("WHO_CAN_SPIN"), edit = may("WHO_CAN_EDIT_THE_WHEEL"), done = view && view.done;
-        soundB.textContent = ""; soundB.append(icon(prefs.sound ? "sound" : "mute"), prefs.sound ? "Sound on" : "Sound off"); soundB.setAttribute("aria-pressed", prefs.sound);
-        soundB.title = prefs.sound && !sound.ready() ? "Your browser stays silent until you click or press a key on this page" : "";
-        Object.keys(FACES).forEach(function (k, i) { var on = k === prefs.face, b = faceBs.children[i]; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; box.classList.toggle("ll-look-" + k, on); });
-        hub.textContent = api.busy ? "\u2026" : "Spin"; hub.disabled = !can || busy || api.busy || n < 2; hub.tabIndex = done ? -1 : 0; hub.setAttribute("aria-label", "Spin the wheel for everyone");
+        var heard = sound.state(), stuck = heard === "blocked", say0 = stuck ? "Click for sound" : "Sound " + (prefs.sound ? (prefs.volume === "normal" ? "on" : prefs.volume) : "off");
+        if (soundB.textContent !== say0) fill(soundB, [icon(prefs.sound && !stuck ? "sound" : "mute"), say0]);
+        soundB.classList.toggle("ll-stuck", stuck); soundB.title = stuck ? "Your browser is keeping this page silent. Click here to allow the wheel's sound." : "How loud the wheel is on your screen"; soundB.setAttribute("aria-expanded", !vol.hidden);
+        vol.mark(); faceBs.mark(); Object.keys(FACES).forEach(function (k) { box.classList.toggle("ll-look-" + k, k === prefs.face); });
+        hub.textContent = api.busy ? "\u2026" : "Spin"; hub.disabled = !can || busy || api.busy || swapping || n < 2; hub.tabIndex = done ? -1 : 0; hub.setAttribute("aria-label", "Spin the wheel for everyone");
         h2.textContent = n ? count(n, "pick") + " on the wheel" : "The wheel is empty";
         sub.textContent = !named() ? "Watching only. Type a name below to join in." : asking || !inStep && canAsk() ? "Catching up with the room\u2026" : !canAsk() ? "You can't chat here, so you can only watch." : blocked() ? "Still waiting for the room's list, so this can't spin yet." : unsure() ? "Nobody here has confirmed this list yet." : edit ? "The whole room shares this list." : "Moderators look after this list.";
         clearB.hidden = !edit || !picks.length || busy;
         field.placeholder = named() ? "Add a pick" : "Your name"; addB.textContent = named() ? "Add" : "Join in"; addrow.style.display = !named() || edit ? "" : "none";
-        quick.style.display = edit ? "" : "none"; quicks.forEach(function (b) { var l = b.get().map(clean).filter(function (t) { return find(t) < 0; }); b.disabled = !l.length; b.hidden = !!b.last && (picks.length > 0 || !l.length); });
+        quick.style.display = edit ? "" : "none"; quicks.forEach(function (b) { if (b === quicks[1]) return; var l = b.get().map(clean).filter(function (t) { return find(t) < 0; }); b.disabled = !l.length; b.hidden = !!b.last && (picks.length > 0 || !l.length); });
+        if (edit) {
+          var pl = sorted(), space = MAX - pl.on.length - pl.own.length, part = pl.off.length > space;
+          quicks[1].textContent = part && space > 0 ? space + " from the playlist" : "The playlist"; quicks[1].disabled = !pl.off.length || space < 1 || swapping; quicks[1].title = part && space > 0 ? "Adds a random " + space + " of the playlist\u2019s " + pl.all + " titles" : "";
+          againB.hidden = !(swapping || pl.on.length && pl.off.length && pl.all + pl.own.length > MAX && pl.on.length + pl.own.length >= MAX / 2); againB.disabled = swapping || busy || api.busy;
+          againB.title = "Swaps the picks from the playlist for other random ones, for everyone. Picks that aren\u2019t on the playlist stay.";
+        }
         if (!view) quiet(n > 1 ? (can ? "Everyone sees the same spin" : named() ? "Moderators spin this one" : "When someone spins, you'll see it here") : n ? "One more pick and it can spin" : "Everyone throw a pick in, then spin");
         else if (busy && calm.matches) quiet("Picking\u2026"); else if (busy && !FACES[prefs.face].caption) quiet("");
         var cur = titles(), hit = done ? view.name : null;
@@ -1129,6 +1443,14 @@ var LAMPLIGHT_SETTINGS = {
     if (window.ResizeObserver) new ResizeObserver(function () { if (open && (arena.clientWidth !== area.w || arena.clientHeight !== area.h)) paint(true); }).observe(arena);
     return api;
   })();
+  // the playlist's titles as the wheel would write them, each once. Kept until the playlist changes, because it may hold thousands
+  var listed = null;
+  function playlist() {
+    if (listed) return listed;
+    var has1 = new Set(), all = [];
+    queue().each(function () { var t = clean($(this).data("media").title), k = low(t); if (t && !has1.has(k)) { has1.add(k); all.push(t); } });
+    return listed = { all: all, has: has1 };
+  }
   function queue() { return $("#queue > li").filter(function () { return $(this).data("media"); }); }
 
   /* ===== the frame: top bar, video, deck, side panel ===== */
@@ -1232,7 +1554,7 @@ var LAMPLIGHT_SETTINGS = {
         var r = row("menuitemradio", look.mode === k, k ? m.name : "Everyday", "", function () { switchLook("mode", k); }, "ll-tick", sw); r.disabled = !okM; kids.push(r);
       });
       kids.push(el("h4", "", "Over the video, for the whole room"));
-      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, S.OVERLAYS[k].about, function () { switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
+      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : S.OVERLAYS[k].about, function () { switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
       kids.push(el("p", "", !named() ? "Type a guest name in chat to switch these." : okM || okO ? "Everyone in the room sees the change." : "Only moderators can switch these."));
       fill(looks, kids);
     }
@@ -1275,12 +1597,12 @@ var LAMPLIGHT_SETTINGS = {
     var meta = d.meta || {}, text = plain(d.msg), mine = same(d.username, CLIENT.name), ignored = window.IGNORED && IGNORED.indexOf(d.username) >= 0;
     if (mine) { if (d.time > joinedAt) spent(1); heard(d.username, text); }
     var m = !meta.shadow && !meta.action && d.username !== "[server]" && parse(text);
-    if (!m || ignored && m.kind === "odd") { newest = Math.max(newest, d.time || 0); draw(d); if (!meta.shadow && !ignored && d.username !== "[server]") preview(d.username + ": " + text); return; }
+    if (!m || ignored && m.kind === "odd") { if (d.time > joinedAt) telling(d.time); newest = Math.max(newest, d.time || 0); draw(d); if (!meta.shadow && !ignored && d.username !== "[server]") preview(d.username + ": " + text); return; }
     var key = d.time + "|" + d.username + "|" + text; // CyTube repeats recent lines after a dropped connection
     if (seenLines[key]) return;
     seenLines[key] = 1; seenOrder.push(key); if (seenOrder.length > 200) delete seenLines[seenOrder.shift()];
     if (d.time <= joinedAt) return; // already read when this script started
-    lag = Math.min(lag, (Date.now() - d.time) / 1000); newest = Math.max(newest, d.time);
+    telling(d.time); newest = Math.max(newest, d.time);
     if (m.kind !== "odd" && m.kind !== "won") known[low(d.username)] = 1;
     var verdict = follow(d.username, meta.modflair, text, d.time);
     if (verdict === "fake" || verdict === "old") {
@@ -1294,7 +1616,7 @@ var LAMPLIGHT_SETTINGS = {
   Callbacks.pm = function (d) {
     var text = plain(d.msg);
     if (text.indexOf(SECRET) !== 0) return pm(d);
-    if (d.time) { lag = Math.min(lag, (Date.now() - d.time) / 1000); newest = Math.max(newest, d.time); }
+    if (d.time) { telling(d.time); newest = Math.max(newest, d.time); }
     if (same(d.username, CLIENT.name)) receipt(text); else answerPart(d.username, text);
   };
   after("setUserMeta", function (d) { flipped(d.name, d.meta && d.meta.afk); });
@@ -1308,7 +1630,7 @@ var LAMPLIGHT_SETTINGS = {
   after("noflood", function (d) { if (waiting && d.action === "chat") giveUp("You're muted on this channel, so the wheel can't hear you."); });
   after("clearchat", function () { current = null; preview(""); });
   ["userlist", "addUser", "userLeave", "rank", "setUserRank", "setPermissions", "playlist", "queue", "delete", "moveVideo", "setCurrent"].forEach(function (k) { after(k, function () { soon(); }); });
-  var soonTimer; function soon() { clearTimeout(soonTimer); soonTimer = setTimeout(function () { heads(); if (wheel.isOpen() && !(spin && !spin.done)) wheel.refresh(); }, 120); }
+  var soonTimer; function soon() { listed = null; clearTimeout(soonTimer); soonTimer = setTimeout(function () { heads(); if (wheel.isOpen() && !(spin && !spin.done)) wheel.refresh(); }, 120); }
   after("setPlaylistMeta", heads);
 
   // the notice: keep our tag out of the editor, and don't wipe an edit in progress just because the mode changed
@@ -1433,7 +1755,7 @@ var LAMPLIGHT_SETTINGS = {
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.LAMPLIGHT = {
-    wheel: wheel, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, set: set, videoOnly: videoOnly, bring: bring, switchLook: switchLook, shows: shows, sound: sound, prefs: prefs,
+    wheel: wheel, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, set: set, videoOnly: videoOnly, bring: bring, switchLook: switchLook, shows: shows, sound: sound, prefs: prefs, address: address, moving: moving,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();

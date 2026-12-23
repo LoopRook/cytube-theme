@@ -323,6 +323,9 @@ body.ll > .profile-box[style*="absolute"] { position: fixed !important; left: au
    Exactly over the video at every size. The picture itself is set by theme.js (OVERLAYS). */
 #ll-over { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 5; pointer-events: none; background: center bottom / 100% auto no-repeat; opacity: 1; transition: opacity .5s; }
 #ll-over[hidden] { display: none; }
+/* the moving picture: laid out in the still's own 1920 x 1080 pixels and scaled as one, so nothing is rounded apart */
+.ll-mv { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; pointer-events: none; } .ll-mv-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+.ll-mv img { position: absolute; display: block; max-width: none; } .ll-mv-joint { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 /* steps aside for a moment when the pointer arrives, so the player's own buttons can be seen */
 #videowrap .embed-responsive:hover > #ll-over { animation: ll-peek 4.5s; } @keyframes ll-peek { 0% { opacity: 1; } 6%, 85% { opacity: .1; } 100% { opacity: 1; } }
 
@@ -338,6 +341,10 @@ body.ll.ll-wheel-on { --vidw: calc(var(--wc) - 1.25rem); --vidx: calc(100vw - va
 .ll-wtop .ll-tool { background: rgba(255, 255, 255, .09); color: var(--ink); margin-right: .5rem !important; padding: 0 .95rem; font-weight: 550; } .ll-wtop .ll-tool:hover { background: rgba(255, 255, 255, .18); } .ll-wtop .ll-i { margin-right: .4rem; }
 /* which of the two looks this screen uses */
 .ll-faces { display: flex; margin: 0 .5rem 0 auto; border-radius: 2rem; background: rgba(255, 255, 255, .09); } .ll-wtop .ll-faces .ll-tool { background: none; color: var(--soft); margin: 0 !important; white-space: nowrap; } .ll-wtop .ll-faces .ll-tool:hover { color: #fff; } .ll-wtop .ll-faces [aria-checked=true] { background: rgba(255, 255, 255, .2); color: #fff; }
+/* how loud: opens under the sound button */
+.ll-sound { position: relative; } .ll-wtop .ll-stuck, .ll-look-close .ll-sound > .ll-tool.ll-stuck { background: var(--lamp); color: var(--lamp-ink); } .ll-wtop .ll-stuck:hover, .ll-look-close .ll-sound > .ll-tool.ll-stuck:hover { background: var(--lamp-press); color: var(--lamp-ink); }
+.ll-vol { position: absolute; left: 0; top: calc(100% + .375rem); display: flex; flex-direction: column; width: 9rem; padding: .375rem; border-radius: var(--r-l); background: var(--raise); box-shadow: 0 1.5rem 2rem -1rem #000, 0 0 0 1px var(--hair2); } .ll-vol[hidden] { display: none; }
+.ll-wtop .ll-vol .ll-tool { justify-content: flex-start; width: 100%; margin: 0 !important; border-radius: var(--r-m); background: none; color: var(--soft); } .ll-wtop .ll-vol .ll-tool:hover { background: var(--raise2); color: #fff; } .ll-wtop .ll-vol [aria-checked=true] { background: var(--raise2); color: #fff; } .ll-wtop .ll-vol [aria-checked=true]::after { content: "\2713"; margin-left: auto; color: var(--lamp); }
 .ll-disc { position: absolute; left: 0; right: 0; top: 0; bottom: 0; } .ll-face { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 
 /* Both looks are drawn for an area of 1440 x 1080. theme.js sets --u, the size of one of those units on this screen, and
@@ -362,7 +369,7 @@ body.ll.ll-wheel-on { --vidw: calc(var(--wc) - 1.25rem); --vidx: calc(100vw - va
 @keyframes ll-rise { from { opacity: 0; transform: translateY(12px); } } @keyframes ll-arrive { from { opacity: 0; transform: translateX(calc(150 * var(--u))) scale(.55); } }
 
 /* Close-up: the slab that stops at the mark opens out into the result */
-.ll-look-close .ll-wtop > .ll-tool, .ll-look-close .ll-faces { background: #1b1b1d; } .ll-look-close .ll-wtop > .ll-tool:hover { background: #303033; } /* solid: names pass behind them */
+.ll-look-close .ll-wtop > .ll-tool, .ll-look-close .ll-sound > .ll-tool, .ll-look-close .ll-faces { background: #1b1b1d; } .ll-look-close .ll-wtop > .ll-tool:hover, .ll-look-close .ll-sound > .ll-tool:hover { background: #303033; } /* solid: names pass behind them */
 .ll-look-close .ll-hub { left: calc(var(--ox) + 92 * var(--u)); top: calc(var(--oy) + 432 * var(--u)); width: calc(216 * var(--u)); height: calc(216 * var(--u)); background: var(--ink); color: #0b0b0c; font: 700 max(1.125rem, calc(40 * var(--u)))/1 var(--face); letter-spacing: -.03em; transition: background-color .2s, color .2s, transform .14s var(--ease), opacity .2s; } .ll-look-close .ll-hub:hover { background: #fff; } .ll-look-close .ll-hub[disabled] { background: #1f1f22; color: #6e6e76; }
 .ll-look-close .ll-passing { left: max(4px, var(--ox)); right: auto; width: calc(2 * (var(--ox) + 200 * var(--u) - max(4px, var(--ox)))); top: calc(var(--oy) + 683 * var(--u)); height: auto; padding: 0; }
 .ll-look-close .ll-ticket { left: 50%; top: calc(var(--oy) + 540 * var(--u)); width: calc(1360 * var(--u)); max-width: calc(100% - 40 * var(--u)); transform: translate(-50%, -50%); }
