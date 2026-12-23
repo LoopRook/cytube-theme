@@ -135,8 +135,10 @@ body.ll-no-top { --tb: 0px; } body.ll-no-deck { --dk: 0px; } body.ll-no-side { -
 .ll #videowrap {
   position: fixed; z-index: 20; float: none; padding: 0; margin: 0; min-height: 0; background: #000;
   width: var(--vidw); left: var(--vidx); top: var(--vidy);
+  transition: none; /* "none" also stops a slide already under way */
 }
-.ll-ready #videowrap { transition: width .32s var(--ease), left .32s var(--ease), top .32s var(--ease); }
+/* only while theme.js says nothing can cover the slide; never while the window changes size, or the panel would sit on the video until it caught up */
+.ll-ready.ll-glide #videowrap { transition: width .32s var(--ease), left .32s var(--ease), top .32s var(--ease); }
 .ll #videowrap .embed-responsive { background: #000; margin: 0; }
 .ll #videowrap .embed-responsive-item { border: 0; }
 #ll-stage { position: fixed; z-index: 5; left: 0; top: var(--tb); width: var(--aw); height: var(--ah); background: var(--room); overflow: hidden; }
@@ -235,8 +237,10 @@ body.ll-no-top { --tb: 0px; } body.ll-no-deck { --dk: 0px; } body.ll-no-side { -
 .ll .plcontrol-collapse .input-group { display: flex; flex-wrap: wrap; } .ll .plcontrol-collapse .input-group .form-control { flex: 1 1 100%; width: 100%; float: none; margin-bottom: .4rem; } .ll .plcontrol-collapse .input-group-btn { width: auto; display: block; font-size: .875rem; } .ll .plcontrol-collapse .input-group-btn > .btn { margin: 0 .375rem 0 0 !important; height: 2.125rem; }
 .ll #customembed-content { margin-top: .4rem; }
 /* anything another script puts in here (the saved-playlists addon inserts itself above #playlistmanager) gets the same soft inset look */
-.ll #rightpane-inner > *:not(.plcontrol-collapse):not(#queuefail):not(#plonotification):not(.ll-queuebox) { background: var(--panel2); margin: 0 .5rem .5rem; padding: .6rem .7rem; border-radius: var(--r-m); max-height: 45%; overflow-y: auto; }
-#queuefail .vertical-spacer { display: none; } #plonotification > div { padding: 0; }
+.ll #rightpane-inner > *:not(.plcontrol-collapse):not(#queuefail):not(.ll-queuebox) { background: var(--panel2); margin: 0 .5rem .5rem; padding: .6rem .7rem; border-radius: var(--r-m); max-height: 45%; overflow-y: auto; }
+#queuefail .vertical-spacer { display: none; }
+/* CyTube's first-visit "Playlist Options" box: about hiding the row buttons, which this theme already does until you point at a row */
+.ll #plonotification { display: none; }
 .videolist { max-height: none; }
 .ll .ll-queuebox > #queue { flex: 1 1 auto; min-height: 0; max-height: none !important; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0 .5rem .5rem; }
 #plmeta { display: none !important; } .ll #playlistmanagerwrap { float: none; width: auto; margin: 0; padding: 0; min-height: 0; }

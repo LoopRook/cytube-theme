@@ -900,13 +900,13 @@ var LAMPLIGHT_SETTINGS = {
       isOpen: function () { return open; },
       open: function (auto) {
         byItself = !!auto; clearTimeout(closer);
-        if (!open) { open = true; box.hidden = false; body.classList.add("ll-wheel-on"); if (!auto && !turning()) { view = null; ticket.hidden = true; } settle(); }
+        if (!open) { open = true; box.hidden = false; place(function () { body.classList.add("ll-wheel-on"); }); if (!auto && !turning()) { view = null; ticket.hidden = true; } settle(); }
         api.refresh(); seen = -1; frame();
         if (!auto) (field.offsetParent ? field : closeB).focus({ preventScroll: true });
       },
       close: function () {
         if (!open) return;
-        open = false; box.hidden = true; body.classList.remove("ll-wheel-on"); clearTimeout(closer); cancelAnimationFrame(raf);
+        open = false; box.hidden = true; place(function () { body.classList.remove("ll-wheel-on"); }); clearTimeout(closer); cancelAnimationFrame(raf);
         if (!turning()) { view = null; ticket.hidden = true; }
         settle();
       },
@@ -1008,7 +1008,7 @@ var LAMPLIGHT_SETTINGS = {
     ["rightpane-inner", "leftcontrols"].forEach(function (n) { if (id(n)) id(n).style.marginTop = ""; });
   }
   function apply() {
-    ["top", "deck", "side"].forEach(function (k) { body.classList.toggle("ll-no-" + k, !shows[k]); });
+    place(function () { ["top", "deck", "side"].forEach(function (k) { body.classList.toggle("ll-no-" + k, !shows[k]); }); });
     ["notice", "poll", "list", "chat"].forEach(function (k) { cards[k].box.classList.toggle("ll-shut", !shows[k]); cards[k].fold.setAttribute("aria-expanded", !!shows[k]); });
     var ul = id("userlist"); if (ul && (ul.style.display === "none") === !!shows.people && window.$) $("#userlisttoggle").trigger("click", [true]);
     // CyTube folds the message itself; ours folds the card, so keep the message showing inside it
@@ -1022,6 +1022,19 @@ var LAMPLIGHT_SETTINGS = {
     body.classList.add("ll-hint"); setTimeout(function () { body.classList.remove("ll-hint"); }, 3000);
   }
   function bring() { $.extend(shows, hidden || { side: true }); if (!shows.side) shows.side = true; hidden = null; store("panels", shows); apply(); }
+  // The video may slide to its new place only if no panel, where it stands now, touches the spot the video is leaving. Otherwise it is there at once.
+  // The slide is switched off again afterwards: a window that is not being drawn stops the browser's animation clock, and would leave the video part way.
+  var gliding;
+  function still() { clearTimeout(gliding); body.classList.remove("ll-glide"); }
+  function place(change) {
+    var video = id("videowrap"), was = video && video.getBoundingClientRect();
+    clearTimeout(gliding); body.classList.add("ll-glide"); change();
+    var touched = !was || [side, deck, document.querySelector(".navbar")].some(function (n) {
+      var r = n && n.getBoundingClientRect();
+      return r && r.width && r.height && r.left < was.right - 1 && r.right > was.left + 1 && r.top < was.bottom - 1 && r.bottom > was.top + 1;
+    });
+    if (touched) still(); else gliding = setTimeout(still, 400);
+  }
   var settling;
   function settle() { // tell CyTube's player about its new size, now and once the move has finished
     spare(); if (window.handleVideoResize) handleVideoResize();
@@ -1166,7 +1179,7 @@ var LAMPLIGHT_SETTINGS = {
 
   // "make the video larger / smaller" now gives width to, or takes it from, the side panel
   var grow = load("grow", 0);
-  function widen(by) { grow = Math.max(-6, Math.min(8, grow + by)); store("grow", grow); root.style.setProperty("--grow", grow * 24 + "px"); root.style.setProperty("--side", grow ? "clamp(15rem, calc(20vw + var(--grow)), 40rem)" : ""); if (!grow) root.style.removeProperty("--side"); settle(); }
+  function widen(by) { grow = Math.max(-6, Math.min(8, grow + by)); store("grow", grow); place(function () { root.style.setProperty("--grow", grow * 24 + "px"); root.style.setProperty("--side", grow ? "clamp(15rem, calc(20vw + var(--grow)), 40rem)" : ""); if (!grow) root.style.removeProperty("--side"); }); settle(); }
   if (window.CyTube && CyTube.ui) CyTube.ui.changeVideoWidth = function (d) { widen(-d); };
   // Full screen: the whole page goes full screen with only the video showing, so overlays and spins still appear
   $("#fullscreenbtn").off("click").attr("title", "Fill the screen (keeps overlays and the wheel)").on("click", function () {
@@ -1188,7 +1201,7 @@ var LAMPLIGHT_SETTINGS = {
   }
   // picking another CyTube theme in Options loads it after this one; keep this one on top
   new MutationObserver(function () { var base = id("usertheme"), ours = id("chanexternalcss") || id("chancss"); if (base && ours && ours.compareDocumentPosition(base) & 4) document.head.append(ours); }).observe(document.head, { childList: true });
-  window.addEventListener("resize", settle);
+  window.addEventListener("resize", function () { still(); settle(); });
   if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", function () { wheel.repaint(); });
 
   /* ===== starting up ===== */
