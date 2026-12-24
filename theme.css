@@ -144,7 +144,7 @@ body:not(.ll) #queue .queue_entry { display: flex; align-items: center; } body:n
 /* ===== the room's colours =====
    One set of values. Here: Black, which is also what a mode without colours of its own gets. Then Matte and Tint; a fixed or custom colour gets its steps from theme.js. */
 body.ll, body.chatOnly {
-  --room: #000; --panel: #000; --btn: #222225; --btn2: #333337; --field: #161618; --sel: #1f1f22; --hov: #131315; --bar: #000; --menu: #1c1c1f; --menu2: #2f2f34; --line: #28282c; --edge: #222225; --seg: #3d3d43;
+  --room: #000; --panel: #000; --btn: #222225; --btn2: #333337; --field: #161618; --sel: #1f1f22; --hov: #131315; --bar: #000; --menu: #1c1c1f; --menu2: #2f2f34; --line: #121214; --edge: #000; --seg: #3d3d43;
   --ink: rgba(255, 255, 255, .92); --soft: rgba(255, 255, 255, .74); --faint: rgba(255, 255, 255, .64);
   --face: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif; --big: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
   --on: rgba(255, 255, 255, .92); --on-ink: rgba(0, 0, 0, .88); --ease: cubic-bezier(.215, .61, .355, 1); --drop: 0 0 0 1px rgba(255, 255, 255, .1), 0 14px 36px rgba(0, 0, 0, .45);
