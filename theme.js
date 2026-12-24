@@ -40,8 +40,8 @@ var LAMPLIGHT_SETTINGS = {
   OVERLAYS: {
     show: { name: "MST3K", about: "As on the show", picture: "mst-a.png" },
     big: { name: "MST3K Pointing", about: "Larger figures, one of them pointing", picture: "mst-c.png" },
-    // "moving" is the folder with this one's pieces. The still picture shows until they are here, and for people whose computer is set to less movement
-    move: { name: "MST3K Moving", about: "The larger figures, moving a little", picture: "mst-c.png", moving: "moving/" }
+    // "moving" is the folder with this one's pieces, "walk" the one with the walks. The still picture shows until they are here, and for people whose computer is set to less movement
+    move: { name: "MST3K Moving", about: "They walk in, move a little, and walk out", picture: "mst-m.png", moving: "seated/", walk: "walk/" }
   },
   PICTURES_FROM: "",                    // the folder with those files, as an https address. Empty = the folder theme.js itself came from.
                                         // If theme.js is not called that, or lives apart from theme.css, fill this in
@@ -50,6 +50,7 @@ var LAMPLIGHT_SETTINGS = {
   // Everybody needs the same setting to see the same thing: after a change, people see it once they reload the page.
   MOVING_FIGURES: "lively",             // turning, nodding, leaning, laughing.   barely 20 to 60 s, little 8 to 30 s, lively 2.5 to 9 s
   MOVING_ARM: "little",                 // the arm going up to point.   barely 8 to 15 min, little 3 to 6 min, lively 35 to 90 s
+  MOVING_WALK: true,                    // the three walk in when MST3K Moving is switched on, and out when it is switched off. false = they appear and vanish
 
   // The channel's notice (CyTube calls it the MOTD). false = never shown in the room. The room's mode is still remembered in it, unseen.
   SHOW_NOTICE: false
@@ -598,6 +599,7 @@ var LAMPLIGHT_SETTINGS = {
   }
 
   /* ===== mode and overlay ===== */
+  var exact = false; // while the chat already on screen is read: is this the very last line, the only one whose time is known?
   var lookAt = { mode: 0, over: 0 }; // the server time of the switch each one came from: the latest switch wins everywhere
   var over = el("div");
   over.id = "ll-over"; over.hidden = true;
@@ -647,15 +649,15 @@ var LAMPLIGHT_SETTINGS = {
     // piece: [left, top, width, height, turning point x, y, the piece it hangs on], in pixels of the 1920 x 1080 picture
     var PIECES = {
       "seats": [0, 987, 1920, 93],
-      "man": [1655, 947, 119, 94, 1712, 1040], "man-head": [1677, 904, 48, 70, 1705, 960, "man"],
-      "arm": [1723, 907, 54, 134, 1752, 985, "man"], "forearm": [1717, 839, 52, 94, 1755, 920, "arm"],
-      "servo": [1561, 949, 57, 82, 1586, 1030], "servo-head": [1565, 908, 30, 61, 1583, 960, "servo"],
-      "crow": [1821, 975, 59, 56, 1853, 1030], "crow-head": [1823, 914, 68, 73, 1853, 979, "crow"]
+      "man": [1664, 947, 131, 114, 1729, 1040], "man-head": [1703, 905, 48, 76, 1728, 969, "man"],
+      "arm": [1745, 910, 54, 134, 1774, 988, "man"], "forearm": [1739, 842, 52, 94, 1777, 923, "arm"],
+      "servo": [1562, 930, 75, 108, 1595, 1030], "servo-head": [1576, 914, 32, 50, 1592, 952, "servo"],
+      "crow": [1837, 953, 38, 57, 1857, 1030], "crow-head": [1828, 914, 53, 73, 1846, 971, "crow"]
     };
     // how large the movements are, how long they take, and the least and most seconds from one to the next
     var FIGURES = { barely: [.6, 1.35, 20, 60], little: [1, 1, 8, 30], lively: [1.7, .8, 2.5, 9] };
     var ARM = { barely: [1, 1, 480, 900], little: [1, 1, 180, 360], lively: [1, 1, 35, 90] };
-    var REST = [0, 0, 0, 1], DOWN = [-4, 172, 0, 1]; // a pose is [x, y, degrees, width]. At rest the pieces make up the still picture, arm raised
+    var REST = [0, 0, 0, 1], DOWN = [-4, 172, 0, 1]; // a pose is [x, y, degrees, width]. REST for the arm is up, as it points
     var OPENING = 4000, LANDING = 2500, GLIDE = 1200, EASE = "cubic-bezier(.45,.05,.35,1)";
 
     // numbers that look random and are the same on every screen
@@ -690,7 +692,7 @@ var LAMPLIGHT_SETTINGS = {
 
     /* The timetable. Two rows: the figures' small movements, and the arm. In a row, gap = the length of a stretch, play = how far
        a start may stray in it, reach = the longest a movement can last, all in ms. It has always been running, so the only thing
-       that depends on when the picture was put on is the opening: it stands like the still for 4 seconds, then falls in. */
+       that depends on when the picture was put on is the opening: the walk in, or without it 4 seconds as in the still; then it falls in. */
     var on = 0, rows = [];
     function row(v, table, usual, least, salt, touches, make) {
       if (v === "never") return null;
@@ -738,8 +740,37 @@ var LAMPLIGHT_SETTINGS = {
       return best;
     }
 
+    /* The walks. Every pose is one frame of the show with all three in it, on two sheets per walk: one travels with the man, one
+       stays put. Each layer gets one animation holding its whole part, and all of them start at one moment of CyTube's clock, so
+       everybody sees the same step at the same time and whoever comes later drops in at the right place. No script runs meanwhile.
+       cell = [left, top, width, height] of a pose, seen from the point that travels (the top of his head); path = [film frame, x, y] */
+    var CLIP = {"path":{"in-walk":[[354,2002,789],[356,1987,789],[358,1971,789],[360,1955,789],[362,1940,789],[364,1924,789],[366,1908,791],[368,1897,791],[370,1878,791],[372,1862,790],[374,1843,791],[376,1829,794],[378,1814,797],[380,1801,798],[382,1788,803],[384,1776,808],[386,1760,815],[388,1752,819],[390,1742,823],[392,1739,823],[394,1739,825],[396,1740,832],[398,1738,847],[400,1734,859],[402,1726,876],[404,1723,884],[406,1721,895]],"out-walk":[[114,1720,903],[116,1723,893],[118,1726,883],[120,1730,866],[122,1733,857],[124,1737,840],[126,1740,830],[128,1748,818],[130,1752,813],[132,1762,806],[134,1768,803],[136,1780,799],[138,1790,797],[140,1801,794],[142,1808,793],[144,1817,791],[146,1822,791],[148,1830,788],[150,1834,788],[152,1840,786],[154,1845,786],[156,1852,786],[158,1858,788],[160,1866,791],[162,1876,791],[164,1888,791],[166,1896,790],[168,1904,791],[170,1912,790],[172,1921,790]]},"in-walk":{"cell":[-124,-8,311,281],"cols":5,"rows":6,"frames":[354,356,358,360,362,364,366,368,370,372,374,376,378,380,382,384,386,388,390,392,394,396,398,400,402,404,406]},"in-sit":{"cell":[1557,889,354,173],"cols":5,"rows":6,"frames":[408,410,412,414,416,418,420,422,424,426,428,430,432,434,436,438,440,443,446,449,452,455,458,461,464,467,470,475]},"out-sit":{"cell":[1565,880,371,182],"cols":5,"rows":6,"frames":[32,35,38,41,44,47,50,53,56,59,62,65,68,71,74,77,80,83,86,89,94,96,98,100,102,104,106,108,110,112]},"out-walk":{"cell":[-83,-8,289,284],"cols":6,"rows":5,"frames":[114,116,118,120,122,124,126,128,130,132,134,136,138,140,142,144,146,148,150,152,154,156,158,160,162,164,166,168,170,172]}};
+    var FPS = 24000 / 1001, LEAD = 1200, SETTLE = 380, UP = "steps(1,end)"; // LEAD: time for the pictures to get here. SETTLE: to sit still before getting up
+    var WALKS = {
+      enter: { from: 350, to: 477, sheets: ["in-walk", "in-sit"], swap: 407 },
+      leave: { from: 32, to: 197, sheets: ["out-walk", "out-sit"], swap: 113 }
+    };
+    function lasts(kind) { return (WALKS[kind].to - WALKS[kind].from) / FPS * 1000; }
+    function xy(x, y) { return "translate(" + x + "px," + y + "px)"; }
+    function during(a, b, w) { return [[w.from, a <= w.from ? 1 : 0, UP]].concat(a > w.from ? [[a, 1, UP]] : [], b < w.to ? [[b, 0]] : []); }
+    function flip(s) { return s.frames.map(function (f, i) { return [i ? (f + s.frames[i - 1]) / 2 : f, xy(-(i % s.cols) * s.cell[2], -Math.floor(i / s.cols) * s.cell[3]), UP]; }); }
+    // smooth while he walks; exactly as filmed, pose by pose, while he bends, sits or gets up
+    function track(l, still) { return l.map(function (p, i) { var q = still(p[0]); return [q && i ? (p[0] + l[i - 1][0]) / 2 : p[0], xy(p[1], p[2]), q ? UP : "linear"]; }); }
+    // what each layer does, as [film frame, transform or opacity, curve to the next]
+    function script(kind) {
+      var w = WALKS[kind], l = CLIP.path[w.sheets[0]], a = l[0], z = l[l.length - 1], y = l[l.length - 7], inn = kind === "enter";
+      var go = track(l, function (f) { return inn ? f > 391 : f < 126; });
+      if (inn) go.unshift([w.from, xy(a[1] + 31, a[2])]); else go.push([w.to, xy(z[1] + (z[1] - y[1]) / (z[0] - y[0]) * (w.to - z[0]), z[2])]);
+      return { go: go, poses: w.sheets.map(function (k) { return flip(CLIP[k]); }), shown: inn ? [during(w.from, w.swap, w), during(w.swap, w.to - 1, w)] : [during(w.swap, w.to, w), during(w.from + 1.5, w.swap, w)],
+        cast: inn ? during(w.to - 1, w.to, w) : during(w.from, w.from + 1.5, w) };
+    }
+    function fetchWalk(kind, o) {
+      var got = {}; return Promise.all(WALKS[kind].sheets.map(function (k) { var i = got[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.walk + k + ".png"); return i.decode(); })).then(function () { return got; });
+    }
+
     /* on the page */
     var host0 = el("div"), host = null, stage, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
+    var cast, act = null, film = {}, came = false, off = 0, went = "", late; // act: the walk under way. film: the sheets here so far. off: when it was switched off, while they are leaving
     function css(p) { return "translate(" + p[0] + "px," + p[1] + "px) rotate(" + p[2] + "deg) scale(" + p[3] + ",1)"; }
     function shift(k, from, to, ms, gone, curve) {
       var e = parts[k]; if (runs[k]) runs[k].cancel(); runs[k] = null; e.style.transform = to;
@@ -755,8 +786,45 @@ var LAMPLIGHT_SETTINGS = {
       var then = clock() + ms; Object.keys(parts).forEach(function (k) { shift(k, getComputedStyle(parts[k]).transform, css(pose(k, then)), ms, 0, "ease-in-out"); });
       timer = setTimeout(safe(place), ms);
     }
+    function able(o) { return o && o.moving && !calm.matches && window.ResizeObserver && host0.animate && Image.prototype.decode; }
+    function comes() { return on + LEAD + lasts("enter"); } // when they have sat down, if they walk in
+    function rest(ms) { Object.keys(parts).forEach(function (k) { shift(k, getComputedStyle(parts[k]).transform, css(idle(k)), ms, 0, "ease-in-out"); }); }
+    function halt() { if (!act) return; act.runs.forEach(function (r) { r.cancel(); }); act.boxes.forEach(function (b) { b.remove(); }); cast.style.visibility = ""; act = null; }
+    function walk(kind, at, then) { // from wherever it should be by now
+      halt(); clearTimeout(timer); var p = script(kind), w = WALKS[kind], ms = lasts(kind), go = el("div", "ll-mv-walk"), runs = [], boxes = [go];
+      function play(e, l) {
+        var keys = l.map(function (s) { var k = { offset: Math.min(1, Math.max(0, (s[0] - w.from) / (w.to - w.from))), easing: s[2] || "linear" }; k[typeof s[1] === "number" ? "opacity" : "transform"] = s[1]; return k; });
+        if (keys[0].offset > 0) keys.unshift($.extend({}, keys[0], { offset: 0, easing: "linear" }));
+        keys.push($.extend({}, keys[keys.length - 1], { offset: 1 })); runs.push(e.animate(keys, { duration: ms, fill: "both" }));
+      }
+      w.sheets.forEach(function (k, i) { // a window the size of one pose, and the sheet jumping behind it
+        var s = CLIP[k], c = s.cell, win = el("div", "ll-mv-pose"), sheet = el("div", "ll-mv-walk"), pic = film[kind][k];
+        win.style.cssText = "left:" + c[0] + "px;top:" + c[1] + "px;width:" + c[2] + "px;height:" + c[3] + "px"; pic.style.cssText = "width:" + c[2] * s.cols + "px;height:" + c[3] * s.rows + "px";
+        sheet.append(pic); win.append(sheet); (i ? stage : go).append(win); boxes.push(win); play(win, p.shown[i]); play(sheet, p.poses[i]);
+      });
+      stage.append(go); play(go, p.go); play(cast, p.cast);
+      act = { kind: kind, at: at, ms: ms, runs: runs, boxes: boxes, go: go, then: then }; pin();
+    }
+    function pin() { // the walk's start, on this screen's own clock, and its end
+      clearTimeout(timer); base = clock() - performance.now(); var gone = clock() - act.at; act.runs.forEach(function (r) { r.startTime = performance.now() - gone; });
+      timer = setTimeout(safe(function () { if (clock() < act.at + act.ms - 20) pin(); else act.then(); }), Math.max(0, act.ms - gone));
+    }
+    function seated() { halt(); begin(); }
+    function fetchOut() { // for the walk out; without them they simply vanish
+      var o = S.OVERLAYS[key], mine = run; if (film.leave || !S.MOVING_WALK || !o || !o.walk) return;
+      fetchWalk("leave", o).then(function (got) { if (mine === run) film.leave = got; }).catch(function () { /* no walk out on this screen */ });
+    }
+    function leave(at) { // true if they walk out by themselves
+      var here = clock(); if (!host || document.hidden || !S.MOVING_WALK || !film.leave || act || !at || here > at + SETTLE + lasts("leave") || on && at < comes()) return false;
+      off = at; clearTimeout(timer); base = here - performance.now(); over.hidden = false; over.style.backgroundImage = "none";
+      var ms = Math.max(0, at + SETTLE - here); rest(ms); timer = setTimeout(safe(function () { rest(0); walk("leave", off + SETTLE, gone); }), ms); return true;
+    }
+    function gone() { stop(); over.hidden = !key; }
     function begin() {
-      var left = on + OPENING - clock(); clearTimeout(timer); due = 0; base = clock() - performance.now();
+      halt(); if (film.enter && clock() < comes()) { came = true; Object.keys(parts).forEach(function (k) { shift(k, "", css(idle(k)), 0, 0); }); return walk("enter", on + LEAD, seated); }
+      if (film.enter) { delete film.enter; fetchOut(); }
+      var opens = came ? LEAD + lasts("enter") : OPENING;
+      var left = on + opens - clock(); clearTimeout(timer); due = 0; base = clock() - performance.now();
       if (left > 0) timer = setTimeout(safe(begin), Math.min(left, OPENING)); else glide(Math.max(GLIDE, left + LANDING));
     }
     function wait() { clearTimeout(timer); due = dueAfter(done); timer = setTimeout(safe(tick), Math.max(0, Math.min(due - clock(), 60000))); }
@@ -768,34 +836,44 @@ var LAMPLIGHT_SETTINGS = {
     }
     function fit() { if (host) stage.style.transform = "scale(" + (parseFloat(getComputedStyle(host).width) || 0) / 1920 + ")"; } // not clientWidth: that is rounded
     function stop() {
-      run++; clearTimeout(timer); if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
+      run++; clearTimeout(timer); clearTimeout(late); act = null; film = {}; came = false; off = 0; if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
     }
     // The still picture is up already. It gives way once every piece is here, and stays if one can't be had
     function start() {
-      stop(); var o = S.OVERLAYS[key], mine = run; if (!o || !o.moving || calm.matches || !window.ResizeObserver || !host0.animate || !Image.prototype.decode) return;
-      var pics = {}, names = Object.keys(PIECES);
-      Promise.all(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + k + ".png"); return i.decode(); })).then(function () {
+      stop(); var o = S.OVERLAYS[key], mine = run; if (!able(o)) return;
+      var pics = {}, names = Object.keys(PIECES), walks = null, left = comes() - clock();
+      if (on && S.MOVING_WALK && o.walk && left > 300) { // they are about to walk in, or doing so: nobody sits there yet. Should their pictures not be here by the time they sit, they are seen seated
+        over.style.backgroundImage = "none"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
+        walks = Promise.race([fetchWalk("enter", o), new Promise(function (r) { setTimeout(r, left); })]).then(function (got) { if (mine === run && got) film.enter = got; }).catch(function () { if (mine === run && !host) picture(); });
+      }
+      Promise.all([walks].concat(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + k + ".png"); return i.decode(); }))).then(function () {
         if (mine !== run) return;
-        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage);
+        clearTimeout(late);
+        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage); cast = el("div", "ll-mv-walk");
         names.forEach(function (k) {
           var p = PIECES[k], box = stage; pics[k].style.cssText = "left:" + p[0] + "px;top:" + p[1] + "px;width:" + p[2] + "px;height:" + p[3] + "px";
-          if (p.length > 4) { box = parts[k] = el("div", "ll-mv-joint"); box.style.transformOrigin = p[4] + "px " + p[5] + "px"; (parts[p[6]] || stage).append(box); }
+          if (p.length > 4) { box = parts[k] = el("div", "ll-mv-joint"); box.style.transformOrigin = p[4] + "px " + p[5] + "px"; (parts[p[6]] || cast).append(box); shift(k, "", css(idle(k)), 0, 0); }
           box.append(pics[k]);
         });
-        over.append(host); fit(); size = new ResizeObserver(fit); size.observe(host); over.style.backgroundImage = "none"; menus();
-        if (!document.hidden) begin();
+        stage.append(cast); over.append(host); fit(); size = new ResizeObserver(fit); size.observe(host); over.style.backgroundImage = "none"; menus();
+        if (!document.hidden) begin(); if (!film.enter) fetchOut();
       }).catch(function () { if (mine === run) giveUp(); });
     }
-    function still() { var o = S.OVERLAYS[key]; stop(); over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
-    function giveUp() { stiff[key] = 1; still(); menus(); } // whatever goes wrong with the moving one, the still one is what people see
+    function still() { stop(); picture(); }
+    function picture() { var o = S.OVERLAYS[key]; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
+    function giveUp() { if (off) return gone(); stiff[key] = 1; still(); menus(); } // whatever goes wrong with the moving one, the still one is what people see
     function safe(fn) { return function () { try { fn(); } catch (e) { giveUp(); } }; }
-    document.addEventListener("visibilitychange", safe(function () { if (!host) return; if (document.hidden) clearTimeout(timer); else if (due) place(); else begin(); }));
-    if (calm.addEventListener) calm.addEventListener("change", function () { if (key) setLook("over", key, lookAt.over); });
+    document.addEventListener("visibilitychange", safe(function () { if (!host) return; if (off) gone(); else if (document.hidden) { clearTimeout(timer); halt(); } else if (due) place(); else begin(); }));
+    if (calm.addEventListener) calm.addEventListener("change", function () { if (key) setLook("over", key, lookAt.over); else if (off) gone(); });
     return {
-      show: function (k, at) { key = k; safe(function () { timetable(at > joinedAt ? at : 0); start(); })(); },
+      show: function (k, at) { // at: when it was switched, by CyTube's clock, or 0 if that isn't known for certain
+        if (at < 2 || at === joinedAt && !exact || clock() < at - 3000) at = 0;
+        safe(function () { var was = key; key = k; if (was && !k && leave(at)) { went = was; return; } timetable(at); start(); })();
+      },
+      leaving: function () { return off ? went : ""; }, skip: function () { if (off) gone(); },
       // the page has learned more about CyTube's clock
-      clock: safe(function () { if (!host || document.hidden) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
-      info: function () { return { up: !!host, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
+      clock: safe(function () { if (!host || document.hidden) return; if (act) { if (Math.abs(clock() - performance.now() - base) > 20) { if (act.kind === "leave" || clock() < comes()) pin(); else seated(); } return; } if (off) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
+      info: function () { return { up: !!host, walk: act && { kind: act.kind, at: +act.runs[0].currentTime, ms: act.ms, places: [act.go].concat(act.boxes.slice(1).map(function (b) { return b.firstChild; })).map(function (e) { return getComputedStyle(e).transform; }) }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
       pose: pose, timetable: timetable, pieces: Object.keys(PIECES).slice(1),
       starts: function (r, a, b) { var w = rows[r], o = []; if (w) for (var n = Math.floor(a / w.gap); startOf(w, n) < b; n++) if (startOf(w, n) >= a) o.push([startOf(w, n), r ? "arm" : whose(n)]); return o; }
     };
@@ -1561,7 +1639,7 @@ var LAMPLIGHT_SETTINGS = {
         var r = row("menuitemradio", look.mode === k, k ? m.name : "Everyday", "", function () { switchLook("mode", k); }, "ll-tick", sw); r.disabled = !okM; kids.push(r);
       });
       kids.push(el("h4", "", "Over the video, for the whole room"));
-      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : S.OVERLAYS[k].about, function () { switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
+      Object.keys(S.OVERLAYS).forEach(function (k) { var r = row("menuitemcheckbox", look.over === k, S.OVERLAYS[k].name, lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : S.OVERLAYS[k].about, function () { if (moving.leaving() === k) moving.skip(); else switchLook("over", look.over === k ? "" : k); }, "ll-switch"); r.disabled = !okO; kids.push(r); });
       kids.push(el("p", "", !named() ? "Type a guest name in chat to switch these." : okM || okO ? "Everyone in the room sees the change." : "Only moderators can switch these."));
       fill(looks, kids);
     }
@@ -1728,7 +1806,7 @@ var LAMPLIGHT_SETTINGS = {
       if (m.kind === "no") { known[low(x.who)] = 1; note(x.who, { kind: "text", text: " says " + m.who + "'s spin didn't count" }); return; }
       if (m.kind === "odd" || rankOf(x.who, x.rank) < need(RULE[m.kind])) { buf.append(r); if (m.kind === "odd") tagFake(r); else whole = false; return; }
       if (m.kind !== "won") known[low(x.who)] = 1;
-      if (m.kind === "mode" || m.kind === "over") { setLook(m.kind, m.key, joinedAt || 1); note(x.who, m); return; }
+      if (m.kind === "mode" || m.kind === "over") { exact = x === final; setLook(m.kind, m.key, joinedAt || 1); exact = false; note(x.who, m); return; }
       if (m.kind === "add" || m.kind === "take" || m.kind === "clear") { change(m, x.who, 0); note(x.who, m); return; }
       if (m.kind === "spin") {
         // two spins close together: only the first counted, and here there is no telling which one that was

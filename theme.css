@@ -324,8 +324,9 @@ body.ll > .profile-box[style*="absolute"] { position: fixed !important; left: au
 #ll-over { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 5; pointer-events: none; background: center bottom / 100% auto no-repeat; opacity: 1; transition: opacity .5s; }
 #ll-over[hidden] { display: none; }
 /* the moving picture: laid out in the still's own 1920 x 1080 pixels and scaled as one, so nothing is rounded apart */
-.ll-mv { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; pointer-events: none; } .ll-mv-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
-.ll-mv img { position: absolute; display: block; max-width: none; } .ll-mv-joint { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.ll-mv { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; pointer-events: none; } .ll-mv-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; will-change: transform; }
+.ll-mv img { position: absolute; display: block; max-width: none; } /* the walks: windows onto one pose of a sheet */ .ll-mv-walk { position: absolute; left: 0; top: 0; width: 0; height: 0; } .ll-mv-pose { position: absolute; overflow: hidden; }
+.ll-mv-joint { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
 /* steps aside for a moment when the pointer arrives, so the player's own buttons can be seen */
 #videowrap .embed-responsive:hover > #ll-over { animation: ll-peek 4.5s; } @keyframes ll-peek { 0% { opacity: 1; } 6%, 85% { opacity: .1; } 100% { opacity: 1; } }
 
