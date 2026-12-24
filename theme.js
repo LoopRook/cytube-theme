@@ -60,7 +60,11 @@ var LAMPLIGHT_SETTINGS = {
 
   // The channel's notice (CyTube calls it the MOTD). true = one line at the top of Chat, a press opens it. false = never shown in the room.
   // The room's mode and Background are remembered in it either way, unseen.
-  SHOW_NOTICE: false
+  SHOW_NOTICE: false,
+
+  // Saved lists: a tab with your own lists of videos, kept in the database of the "saved playlists" userscript. Each person connects their own,
+  // and its address stays in their browser: never write it in here. Anyone who hasn't connected one sees only a short form in that tab. false = no tab.
+  LISTS: true
 };
 /* A channel can change any setting above without its own copy of this file: in Channel Settings, Edit, Javascript, write for example
      window.LAMPLIGHT_CHANNEL = { SHOW_NOTICE: true, WHO_CAN_SPIN: "moderators" };
@@ -1684,7 +1688,7 @@ var LAMPLIGHT_SETTINGS = {
      changes about a button later, holds here too. */
   var side = el("aside"), deck = el("div"), stage = el("div"), cards = {}, panel = { open: true, tab: "next", tv: false };
   side.id = "ll-side"; deck.id = "ll-deck"; stage.id = "ll-stage"; side.setAttribute("aria-label", "Up Next and chat"); stage.append(el("p"));
-  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = was.tab === "chat" ? "chat" : "next"; panel.tv = !!was.tv; } })(load("panel", null));
+  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = typeof was.tab === "string" ? was.tab : "next"; panel.tv = !!was.tv; } })(load("panel", null));
   try { ["panels", "grow"].forEach(function (k) { localStorage.removeItem("lamplight_" + k); }); } catch (e) { /* private window */ } // what the old layout kept
   function menus() { frame.sync(); }
   function heads() { frame.tidy(); }
@@ -1707,6 +1711,148 @@ var LAMPLIGHT_SETTINGS = {
     if (window.handleVideoResize) handleVideoResize();
     clearTimeout(settling); settling = setTimeout(function () { if (window.handleVideoResize) handleVideoResize(); if (window.SCROLLCHAT && panel.open && panel.tab === "chat") scrollChat(); }, 360);
   }
+
+  /* ===== saved lists: a database of links that belongs to the person, not to the room =====
+     The same one the "saved playlists" userscript keeps (a Google Apps Script): { version, playlists: { name: { savedAt, items: [link] } }, sync: { rev } }.
+     Its address is private: whoever has it can read the lists. It stays in this browser and goes to nobody but that address: never into chat, messages, or anything shown on the page. */
+  var lists = (function () {
+    var room = CHANNEL.name || "", KEY = "lists_" + room, conn = null, theirs = false, doc = null, readAt = 0, wrote = { rev: 0, at: -1e9 }, busy = "", bad = "", reading = null, subs = [], seen = {}, wanted = {}, titles = load("titles", {}), asked = 0, tried = false, trying = false;
+    if (!titles || typeof titles !== "object") titles = {};
+    function tell(what) { subs.forEach(function (f) { f(what); }); }
+
+    /* ----- the address ----- */
+    function site(t) { try { var u = new URL(String(t).trim()); return u.protocol === "https:" && u.hostname === "script.google.com" && !u.port && /^\/(a\/[^\/]+\/)?macros\/./.test(u.pathname) ? u.origin + u.pathname : ""; } catch (e) { return ""; } }
+    function whole1(c) { return c && typeof c === "object" && site(c.baseUrl) && typeof c.dbId === "string" && c.dbId.trim() ? { baseUrl: site(c.baseUrl), dbId: c.dbId.trim(), token: typeof c.token === "string" ? c.token.trim() : "" } : null; }
+    function raw(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+    function lookup() { // our own copy, then what the userscript left in this browser, in its order
+      conn = whole1(load(KEY, null)); theirs = false; if (conn || load(KEY + "_off", false)) return;
+      var reg = raw("ct_db_registry"), one = reg && typeof reg === "object" ? Object.keys(reg) : [], last = location.pathname.split("/").filter(Boolean).pop() || "";
+      conn = whole1(raw("ct_db_conn:" + room)) || whole1(raw("ct_db_conn:" + last)) || whole1(raw("ct_db_last_used")) || (one.length === 1 && reg[one[0]] ? whole1({ baseUrl: one[0], dbId: reg[one[0]].dbId, token: reg[one[0]].token }) : null);
+      theirs = !!conn;
+    }
+    function connect(link, dbId, token) { // answers with what is wrong, or "" and starts reading
+      var base = site(link), q; if (!base) return "That isn\u2019t a database address. It starts with https://script.google.com/macros/";
+      q = new URL(String(link).trim()).searchParams; dbId = (dbId || "").trim() || q.get("db") || ""; token = (token || "").trim() || q.get("token") || "";
+      if (!dbId) return "It also needs the database id.";
+      conn = { baseUrl: base, dbId: dbId, token: token }; theirs = false; doc = reading = null; bad = ""; trying = true; pull().then(function () { trying = false; store(KEY, conn); store(KEY + "_off", false); tell("doc"); }, function () { if (trying) { conn = null; trying = false; tell("doc"); } }); return "";
+    }
+    function forget() { conn = doc = null; bad = ""; reading = null; seen = {}; wanted = {}; tried = false; store(KEY, null); store(KEY + "_off", true); titles = {}; store("titles", titles); tell("doc"); }
+
+    /* ----- talking to it. Apps Script answers no preflight, so nothing here may cause one: only GET, and POST with plain text ----- */
+    function trouble(t, why) { var e = new Error(t); e.why = why; return e; }
+    function call(c, body) {
+      var stop = new AbortController(), late = false, t = setTimeout(function () { late = true; stop.abort(); }, S.LISTS_WAIT || 30000), u = new URL(c.baseUrl), o = { method: body ? "POST" : "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop.signal };
+      u.searchParams.set("db", c.dbId); if (body) { u.searchParams.set("op", "put"); if (c.token) u.searchParams.set("token", c.token); o.body = body; o.headers = { "Content-Type": "text/plain;charset=utf-8" }; }
+      return fetch(u.href, o).then(function (r) { return r.text(); }).then(function (x) { clearTimeout(t); return x; }, function () {
+        clearTimeout(t); throw late ? trouble("The database is taking too long to answer.", "slow") : navigator.onLine === false ? trouble("You seem to be offline.", "gone") : trouble("The database can\u2019t be reached. Either the address is wrong or the connection is down.", "gone");
+      }).then(function (x) { var d; try { d = JSON.parse(x); } catch (e) { d = null; } if (!d || typeof d !== "object") throw trouble("That address answers with a web page, not with lists. Check that it is the database\u2019s own address.", "page"); return d; });
+    }
+    function said(e) { // the script's own words, never with an address in them
+      e = String(e).replace(/https?:\S+/g, "").slice(0, 120); return /token|key|auth|denied|forbidden|permission/i.test(e) ? trouble("The database wants its key before it saves anything.", "key") : /not found|no such|unknown db|missing db/i.test(e) ? trouble("There is no database with that id at this address.", "page") : trouble("The database said: " + e, "said");
+    }
+    function sound1(d) { if (d.error) throw said(d.error); if (!d.playlists || typeof d.playlists !== "object" || Array.isArray(d.playlists)) throw trouble("That address answered, but not with saved lists.", "page"); return d; }
+    function rev(d) { return d.sync && +d.sync.rev || 0; }
+    function take(d) { doc = d; readAt = Date.now(); bad = ""; index(); tell("doc"); }
+    function pull() {
+      if (reading) return reading; var c = conn; if (!c) return Promise.reject(trouble("Not connected.", "off")); busy = "read"; tell("doc");
+      var p = reading = call(c).then(sound1).then(function (d) { if (conn !== c) return; reading = null; busy = ""; if (doc && rev(d) < wrote.rev && Date.now() - wrote.at < 30000) { readAt = Date.now(); bad = ""; return tell("doc"); } take(d); }).catch(function (e) { if (conn === c) { reading = null; busy = ""; bad = e.message; tell("doc"); } throw e; });
+      return p;
+    }
+    function fresh() { if (conn && !reading && Date.now() - readAt > 60000) pull().catch(function () {}); }
+    /* The whole database is written at once, so: read the newest, make the one change in it, write. When somebody else was first, make the change again in theirs.
+       change(playlists) answers nothing when it is done, or a reason not to write, which is handed back. */
+    function write(change) {
+      var c = conn, n = 0, no; busy = "write"; tell("busy");
+      function attempt(d) {
+        var next = JSON.parse(JSON.stringify(d)); no = change(next.playlists); if (no) { take(d); return no; }
+        next.sync = next.sync && typeof next.sync === "object" ? next.sync : { rev: 0 };
+        return call(c, JSON.stringify(next)).then(function (a) {
+          if (a.error === "conflict") { if (++n > 3) throw trouble("Somebody else is changing the lists right now. Try again in a moment.", "busy"); return a.server && a.server.playlists ? attempt(a.server) : call(c).then(sound1).then(attempt); }
+          if (a.error) throw said(a.error);
+          next.sync.rev = +a.rev || rev(next) + 1; wrote = { rev: next.sync.rev, at: Date.now() }; take(next);
+          setTimeout(function () { if (conn === c) pull().catch(function () {}); }, 5000); return null;
+        }, function (e) { // it may have arrived all the same: look before saying it didn't
+          if (e.why !== "slow" && e.why !== "gone") throw e;
+          return call(c).then(sound1).then(function (d) { if (change(JSON.parse(JSON.stringify(d)).playlists) === "done") { take(d); return null; } throw e; }, function () { throw e; });
+        });
+      }
+      return call(c).then(sound1).then(attempt).then(function (r) { busy = ""; tell("busy"); return r; }, function (e) { busy = ""; tell("busy"); throw e; });
+    }
+    function sig(p) { return p ? (p.savedAt || 0) + "|" + links(p).join("\n") : ""; }
+    function links(p) { return p && Array.isArray(p.items) ? p.items.filter(function (x) { return typeof x === "string"; }) : []; }
+    function save(name, urls, was) { // was: the list as the person saw it when they agreed to replace it
+      return write(function (P) { var p = has(P, name) ? P[name] : null; if (p && links(p).join("\n") === urls.join("\n")) return "done"; if (p && sig(p) !== was) return { there: links(p).length, sig: sig(p), changed: !!was }; P[name] = Object.assign({}, p, { savedAt: Date.now(), items: urls }); }).then(function (r) { return r === "done" ? null : r; });
+    }
+    function rename(a, b) { return write(function (P) { if (!has(P, a)) return has(P, b) ? "done" : { gone: true }; if (has(P, b)) return { taken: true }; P[b] = P[a]; delete P[a]; }).then(function (r) { return r === "done" ? null : r; }); }
+    function remove(a, was) { return write(function (P) { if (!has(P, a)) return "done"; if (sig(P[a]) !== was) return { there: links(P[a]).length, sig: sig(P[a]), changed: true }; delete P[a]; }).then(function (r) { return r === "done" ? null : r; }); }
+
+    /* ----- what is in it. The database has links only: titles and lengths come from CyTube ----- */
+    function item(url) { // null when CyTube can't play such a link
+      if (has(seen, url)) return seen[url]; var m = null; try { var p = /^https?:\/\/(www\.)?cytu\.be\//i.test(url) ? null : parseMediaLink(url); /* what the userscript saves for a video without a link */ if (p && p.type && p.id) m = { url: url, type: p.type, id: String(p.id), key: p.type + ":" + p.id }; } catch (e) { m = null; } return seen[url] = m;
+    }
+    function index() { seen = {}; wanted = {}; Object.keys(doc.playlists).forEach(function (n) { links(doc.playlists[n]).forEach(function (u) { var m = item(u); if (m) wanted[m.key] = 1; }); }); Object.keys(queued()).forEach(function (k) { learn(queued.media[k]); }); }
+    function names() { return doc ? Object.keys(doc.playlists).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }); }) : []; }
+    function items(name) { return doc && has(doc.playlists, name) ? links(doc.playlists[name]).map(function (u) { return item(u) || { url: u, key: "", type: "", id: "" }; }) : []; }
+    function title(m) { var t = titles[m.key]; return t ? t[0] : ""; }
+    function secs(m) { var t = titles[m.key]; return t ? t[1] : 0; }
+    function sum1(all) { var s = 0, miss = 0; all.forEach(function (m) { if (titles[m.key]) s += secs(m); else miss++; }); return { secs: s, miss: miss }; }
+    var keep; function learn(m) { if (!m || !m.title) return false; var k = m.type + ":" + m.id, t = titles[k]; if (!wanted[k] || t && t[0] === m.title && t[1] === (m.seconds || 0)) return false; titles[k] = [String(m.title).slice(0, 200), m.seconds || 0]; clearTimeout(keep); keep = setTimeout(function () { for (var x in titles) if (!wanted[x]) delete titles[x]; store("titles", titles); }, 1500); return true; }
+    // CyTube remembers every video that was ever added here to stay, with its title. An empty search gets them all; asked once, and only if something is missing
+    function library() { if (tried || !doc || !hasPermission("seeplaylist") || !Object.keys(wanted).some(function (k) { return !titles[k]; })) return; tried = true; asked = Date.now(); socket.emit("searchMedia", { source: "library", query: "" }); }
+    function queued() { var o = {}; queued.media = {}; [].forEach.call((id("queue") || side).children, function (li) { var m = $(li).data("media"); if (m) { o[m.type + ":" + m.id] = li; queued.media[m.type + ":" + m.id] = m; } }); return o; }
+
+    /* ----- adding many: one at a time, at the speed CyTube allows, and it can be stopped =====
+       CyTube lets a member add 3 at once and then one a second, a moderator 10 and then two a second, and refuses the rest. */
+    var jobs = [], sent = [], last = -1e9, spare = 0, slow = 0, clock1, off = false, NEXT = 100;
+    function mod() { return CLIENT.rank >= 2; }
+    function pace() { return spare > 0 ? 260 : (mod() ? 540 : 1060) + slow; }
+    function allowed(next) { return hasPermission("playlistadd") && (!next || hasPermission("playlistnext")); }
+    function add(name, all, o) { // o: next, temp, quiet. Answers with the job, which goes on by itself
+      var here = queued(), now1 = document.querySelector("#queue > .queue_active"), on = now1 && $(now1).data("media"), had = {}, j = { name: name, next: !!o.next, temp: !!o.temp, quiet: !!o.quiet, left: [], had: 0, done: 0, lost: [], uids: [], why: "", then: o.then, more: 0 };
+      all.forEach(function (m) { if (!m.key) return j.lost.push([m, "CyTube can\u2019t play this link"]); if (has(had, m.key)) return j.had++; had[m.key] = 1; if (o.next ? on && on.type + ":" + on.id === m.key : has(here, m.key)) return j.had++; j.left.push(m); });
+      if (o.next) { if (j.left.length > NEXT) j.more = j.left.splice(NEXT).length; j.left.reverse(); } // each one lands right after what is playing, so the last goes first
+      j.total = j.left.length; if (o.first) jobs.unshift(j); else jobs.push(j); step(); return j;
+    }
+    function step() {
+      clearTimeout(clock1); var j = jobs[0], now1 = performance.now(), wait = 250; if (!j) return tell("job"); if (off) return tell("job");
+      sent = sent.filter(function (x) { if (now1 - x.at < 25000) return true; x.job.lost.push([x.m, "CyTube didn\u2019t answer"]); return false; });
+      if (j.left.length && !allowed(j.next)) end(j, "You may not add videos here right now, so it stopped.");
+      if (!j.left.length) { if (!sent.some(function (x) { return x.job === j; })) { jobs.splice(jobs.indexOf(j), 1); tell("job"); tell(j); if (j.then) j.then(j); return step(); } }
+      else {
+        if (now1 - last > 6000) spare = mod() ? 9 : 3;
+        wait = last + pace() - now1; if (wait <= 0 && sent.length < 4) { var m = j.left.shift(); last = now1; spare--; sent.push({ m: m, job: j, at: now1 }); socket.emit("queue", { id: m.id, type: m.type, pos: j.next ? "next" : "end", temp: j.temp }); wait = pace(); } else if (sent.length >= 4) wait = 1000;
+      }
+      tell("job"); clock1 = setTimeout(step, Math.max(20, wait));
+    }
+    function end(j, why) { j.why = why; j.missed = j.left.length; j.left = []; }
+    function cancel() { jobs.slice().forEach(function (j) { end(j, "Stopped."); }); step(); }
+    function pick1(f) { for (var i = 0; i < sent.length; i++) if (f(sent[i])) return sent.splice(i, 1)[0]; return null; }
+    function landed(d) {
+      learn(d.item.media); if (!sent.length || !same(d.item.queueby, CLIENT.name)) return; var m = d.item.media, x = pick1(function (s) { return s.m.id === String(m.id) && s.m.type === m.type; }) || pick1(function (s) { return s.m.type === m.type && s.m.type !== "yt"; }); // some sites answer with another spelling of the id
+      if (x) { slow = Math.max(0, slow - 10); x.job.done++; x.job.uids.push(d.item.uid); step(); }
+    }
+    function refused(d) { // true: it was one of ours, and is dealt with here
+      var x = pick1(function (s) { return d.id != null ? s.m.id === String(d.id) : s.m.url === d.link; }), t = String(d.msg || ""); if (!x) return false; var j = x.job;
+      if (/too quickly/i.test(t)) { slow = Math.min(1500, slow + 150); spare = 0; last = performance.now() + 700; if (j.why) j.missed++; else j.left.unshift(x.m); }
+      else if (/already on the playlist/i.test(t)) j.had++;
+      else { j.lost.push([x.m, t]); if (/limit reached|limit exceeded/i.test(t)) end(j, /per user/.test(t) ? "This room lets each person add only so much, and you are there." : "Up Next is full: CyTube takes no more."); }
+      step(); return true;
+    }
+    function lostLine() { off = true; sent.splice(0).reverse().forEach(function (x) { if (x.job.why) x.job.missed++; else x.job.left.unshift(x.m); }); clearTimeout(clock1); tell("job"); }
+    function backAgain() { if (!off) return; setTimeout(function () { if (!off) return; off = false; last = performance.now(); spare = 0; var here = queued(); jobs.forEach(function (j) { if (!j.next) j.left = j.left.filter(function (m) { if (!has(here, m.key)) return true; j.done++; return false; }); }); step(); }, 3000); }
+    function progress() { var j = jobs[0]; if (!j) return null; var left = jobs.reduce(function (n, x) { return n + x.left.length; }, 0) + sent.length; return { name: j.name, at: j.total - j.left.length - sent.filter(function (x) { return x.job === j; }).length, of: j.total, secs: left * ((mod() ? 540 : 1060) + slow) / 1000, off: off, quiet: jobs.every(function (x) { return x.quiet; }) }; }
+
+    function begin() {
+      if (!S.LISTS) return; lookup();
+      var results1 = Callbacks.searchResults, fail = Callbacks.queueFail;
+      Callbacks.searchResults = function (d) { if (asked && d && d.source === "library") { var slow1 = Date.now() - asked > 30000, n = 0; asked = 0; if (!slow1) { (d.results || []).forEach(function (m) { if (learn(m)) n++; }); if (n) tell("titles"); return; } } results1.apply(this, arguments); };
+      Callbacks.queueFail = function (d) { if (!refused(d || {})) fail.apply(this, arguments); };
+      after("queue", landed); after("disconnect", lostLine); after("connect", backAgain); tell("doc");
+    }
+    return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, pull: pull, fresh: fresh, save: save, rename: rename, remove: remove, names: names, items: items, item: item, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
+      sig: function (n) { return doc && has(doc.playlists, n) ? sig(doc.playlists[n]) : ""; }, key: function (k) { if (conn) { conn = { baseUrl: conn.baseUrl, dbId: conn.dbId, token: k.trim() }; store(KEY, conn); } },
+      is: function () { return { connected: !!conn, trying: trying, theirs: theirs, ready: !!doc, busy: busy, bad: bad, adding: jobs.length > 0 }; } };
+  })();
 
   var frame = (function () {
     function one(s, from) { return (from || document).querySelector(s); }
@@ -1760,6 +1906,7 @@ var LAMPLIGHT_SETTINGS = {
     }
     function library() { return can("seeplaylist") ? button("ll-pill", "Look in this channel\u2019s library", function () { search("library_search"); }) : null; }
     function send(t, pos, title) {
+      var m = lists.is().adding && !title && lists.item(t.replace(/^(www\.|youtu\.be)/i, "https://$1")); if (m) { lists.add("", [m], { next: pos === "next", temp: once(), first: true }).one = "it"; return clear(); } // CyTube would refuse it as too quick
       mine = performance.now(); $("#mediaurl").val(t.replace(/^(www\.|youtu\.be)/i, "https://$1")).trigger("keyup"); // this makes CyTube ask for a title where one can be given
       if (title) $("#addfromurl-title-val").val(title); id("queue_" + pos).click(); clear();
     }
@@ -1769,7 +1916,7 @@ var LAMPLIGHT_SETTINGS = {
       if (!d.results || !d.results.length) return void add(find, hint((lib ? "Nothing in this channel\u2019s library for \u201C" : "Nothing found for \u201C") + t + "\u201D. Try fewer words, or paste a link."), lib ? null : library());
       if (lib) find.append(hint("From this channel\u2019s library"));
       d.results.slice(0, 30).forEach(function (m) {
-        function put(pos) { return function () { mine = performance.now(); socket.emit("queue", { id: m.id, type: m.type, title: m.title, pos: pos, temp: once() }); clear(); }; }
+        function put(pos) { return function () { mine = performance.now(); if (lists.is().adding) lists.add("", [{ type: m.type, id: String(m.id), key: m.type + ":" + m.id, url: "" }], { next: pos === "next", temp: once(), first: true }).one = m.title; else socket.emit("queue", { id: m.id, type: m.type, title: m.title, pos: pos, temp: once() }); clear(); }; }
         find.append(add(el("div", "ll-found"), picture(m), add(el("div"), el("strong", "", m.title), el("p", "", meta(m))), where(put("next"), put("end"))));
       });
       if (!lib) add(find, library());
@@ -1810,7 +1957,7 @@ var LAMPLIGHT_SETTINGS = {
     function tidy() {
       var on = one("#queue > .queue_active"), m = on && $(on).data("media");
       fresh.splice(0).forEach(dress);
-      ground.light(); heading();
+      ground.light(); heading(); if (S.LISTS) saved.marks();
       if (on && on !== shownAt) { shownAt = on; toActive(); }
       who.textContent = m ? [($(on).attr("title") || "").replace(/^Added by: /, "Added by "), m.seconds ? long(m.seconds) : ""].filter(Boolean).join(" \u00B7 ") : "";
     }
@@ -1821,15 +1968,15 @@ var LAMPLIGHT_SETTINGS = {
     tabBar.setAttribute("role", "tablist"); tabBar.setAttribute("aria-label", "Sections");
     function keep1() { store("panel", panel); }
     function show(v) {
-      panel.tab = v; keep1(); body.setAttribute("data-ll-tab", v);
+      if (!tabs[v]) v = "next"; panel.tab = v; keep1(); body.setAttribute("data-ll-tab", v);
       for (var k in tabs) tabs[k].setAttribute("aria-selected", k === v);
-      if (v === "chat") { tabs.chat.classList.remove("ll-dot"); if (text.value) clear(); if (window.scrollChat) scrollChat(); } else toActive();
-      heading();
+      if (v === "chat") { tabs.chat.classList.remove("ll-dot"); if (text.value) clear(); if (window.scrollChat) scrollChat(); } else if (extra[v]) { if (text.value) clear(); } else toActive();
+      for (var x in extra) extra[x].box.hidden = x !== v; heading(); if (extra[v]) extra[v].shown();
     }
     function unread() { if (panel.tab !== "chat" || !panel.open) tabs.chat.classList.add("ll-dot"); }
     function heading() {
       var q = id("queue"), here = people().length; if (!total) { total = [0, 0]; if (q) [].forEach.call(q.children, function (li) { var m = $(li).data("media"); if (m) { total[0]++; total[1] += m.seconds || 0; } }); }
-      h2.textContent = panel.tab === "chat" ? "Chat" : "Up Next"; sub.textContent = panel.tab === "chat" ? here + (here === 1 ? " person here" : " people here") : total[0] ? count(total[0], "video") + (total[1] ? " \u00B7 " + long(total[1]) : "") : "";
+      var x = extra[panel.tab]; h2.textContent = x ? x.title() : panel.tab === "chat" ? "Chat" : "Up Next"; sub.textContent = x ? x.sub() : panel.tab === "chat" ? here + (here === 1 ? " person here" : " people here") : total[0] ? count(total[0], "video") + (total[1] ? " \u00B7 " + long(total[1]) : "") : "";
       once(); form.hidden = !can("playlistadd"); if (form.hidden && text.value) clear();
       // a poll shows only while it is open, the notice only if the settings ask for it
       var poll = one("#pollwrap .well.active"), making = one("#pollwrap .poll-menu"), h3 = poll && one("h3", poll), motd = id("motd"), says = motd && (motd.textContent.trim() || one("img, iframe, video", motd));
@@ -1859,11 +2006,11 @@ var LAMPLIGHT_SETTINGS = {
     function menu(p, b) {
       if (b && !pop.hidden && from === b && page !== "") return shut();
       if (from && b && b !== from) from.setAttribute("aria-expanded", "false"); from = b || from; if (from) from.setAttribute("aria-expanded", "true");
-      pop.textContent = ""; pop.hidden = false; page = p; live = []; mix = null; pop.setAttribute("data-page", p); pop.scrollTop = 0;
+      pop.textContent = ""; pop.hidden = false; page = p; live = []; mix = null; pop.setAttribute("data-page", typeof p === "function" ? "own" : p); pop.scrollTop = 0;
       function line() { pop.append(el("hr")); }
       function head(t) { pop.append(el("h3", "", t)); }
       function title(t) { pop.append(add(button("ll-row ll-back", "", function () { menu("main"); }), ic("back"), el("strong", "", t))); }
-      if (p === "main") mainMenu(line, head); else if (p === "list") { title("Up Next"); listMenu(line); } else if (p === "look") lookMenu(head); else { title(account()); siteMenu(line); }
+      if (typeof p === "function") p(line, head); else if (p === "main") mainMenu(line, head); else if (p === "list") { title("Up Next"); listMenu(line); } else if (p === "look") lookMenu(head); else { title(account()); siteMenu(line); }
       var f = one("button:not([disabled])", pop); if (f && keys) f.focus({ preventScroll: true });
     }
     pop.addEventListener("keydown", function (e) { if (!/^Arrow(Up|Down)$/.test(e.key) || e.target.tagName === "INPUT") return; e.preventDefault(); var all = [].slice.call(pop.querySelectorAll("button:not([disabled])")), i = all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1); all[(i + all.length) % all.length].focus(); });
@@ -1946,7 +2093,7 @@ var LAMPLIGHT_SETTINGS = {
     function open(on) {
       var t = on ? "Hide the panel" : "Bring the panel back";
       shut(); panel.open = on; keep1(); side.classList.toggle("ll-in", on && body.classList.contains("ll-ready")); place(function () { body.classList.toggle("ll-no-side", !on); }); handle.title = t; handle.setAttribute("aria-label", t); handle.setAttribute("aria-expanded", on);
-      if (on) { toActive(); if (panel.tab === "chat") tabs.chat.classList.remove("ll-dot"); } settle(); wake();
+      if (on) { if (extra[panel.tab]) extra[panel.tab].shown(); toActive(); if (panel.tab === "chat") tabs.chat.classList.remove("ll-dot"); } settle(); wake();
     }
     // with the panel away, Wheel and Skip fade after 4 s without a move; the line stays
     function wake() { body.classList.remove("ll-rest"); clearTimeout(asleep); asleep = setTimeout(function () { if (!panel.open && !one(":focus-visible", mini)) body.classList.add("ll-rest"); }, 4000); }
@@ -1954,8 +2101,165 @@ var LAMPLIGHT_SETTINGS = {
     document.addEventListener("keydown", function (e) { if (e.key !== "Escape" || e.defaultPrevented || wheel.isOpen() || one(".modal.in") || !body.classList.contains("ll")) return; if (!pop.hidden) { var f = from; shut(); if (f) f.focus(); } else if (panel.open && text.value) clear(); else if (!panel.open && !body.classList.contains("ll-full")) open(true); });
     function tv() { root.classList.toggle("ll-tv", panel.tv); }
 
+    /* ----- saved lists ----- */
+    var extra = {}, feed = el("div", "ll-feed"); feed.hidden = true;
+    function place1(key, name, icon, o) { // one more tab: o.box is what it shows, o.title and o.sub the words above it, o.shown() runs when it comes up
+      extra[key] = o; o.box.classList.add("ll-extra"); o.box.setAttribute("data-of", key); side.insertBefore(o.box, feed.parentNode === side ? feed : null);
+      var b = tabs[key] = button("ll-tab", "", function () { show(key); }); b.setAttribute("role", "tab"); add(b, ic(icon), el("span", "", name)); tabBar.insertBefore(b, tabs.chat);
+    }
+    function grow(box, all, draw) { // long lists are drawn a piece at a time, as you scroll
+      var n = 0; function more() { if (n >= all.length || !box.isConnected) return; var f = document.createDocumentFragment(); all.slice(n, n + 60).forEach(function (x) { f.append(draw(x)); }); n += 60; box.append(f); }
+      more(); return function (at) { if (n < all.length && at.scrollTop + at.clientHeight > at.scrollHeight - 900) more(); };
+    }
+    var saved = (function () {
+      var box = el("section", "ll-lists"), openL = "", inside = "", said1 = null, further = null, rows = [], where1 = "end", some = 3, words = "", dirty = true, last1 = "";
+      function n1(x) { return x.toLocaleString("en"); }
+      function videos(n) { return n1(n) + (n === 1 ? " video" : " videos"); }
+      function length(all, brief) { var t = lists.sum(all); return !t.secs ? "" : (t.miss && !brief ? "at least " : "") + (brief && t.secs >= 36000 ? n1(Math.floor(t.secs / 3600)) + "h" : long(t.secs)) + (t.miss && brief ? "+" : ""); } // some titles, and so their lengths, may not be known yet
+      function name1(m) { return lists.title(m) || m.url.replace(/^https?:\/\/(www\.)?/, ""); }
+      function field(label, o) { var f = el("label", "ll-field"), i = el("input", "form-control"); i.type = "text"; i.autocomplete = "off"; i.spellcheck = false; o = o || {}; if (o.hide) i.classList.add("ll-dots1"); if (o.is) i.value = o.is; if (o.max) i.maxLength = o.max; if (o.hint) i.placeholder = o.hint; f.box = i; return add(f, el("span", "", label), i); }
+      // a question or a small form, at the top of the tab, until it is answered
+      function card1(head, text, o) {
+        var c = el("form", "ll-ask"), say = el("p", "ll-bad"), go = o.go && el("button", "ll-pill ll-main" + (o.danger ? " ll-risk" : ""), o.go); if (go) go.type = "submit"; say.setAttribute("role", "alert");
+        add(c, el("strong", "", head), text ? el("p", "", text) : null); (o.fields || []).forEach(function (f) { c.append(f); }); add(c, say, add(el("div", "ll-where"), go, button("ll-pill", o.no || "Cancel", function () { close1(); })));
+        c.addEventListener("submit", function (e) { e.preventDefault(); if (go.disabled) return; say.textContent = ""; var p = o.run(function (t) { say.textContent = t; }); if (!p || !p.then) return close1(); go.disabled = true; go.textContent = "One moment\u2026"; p.then(function (r) { if (said1 !== c) return; if (typeof r === "string") { go.disabled = false; go.textContent = o.go; say.textContent = r; } else if (r !== c) close1(); }); });
+        close1(true); said1 = c; box.prepend(c); box.scrollTop = 0; var f = c.querySelector("input") || (o.danger ? c.querySelector("button[type=button]") : go); if (f) f.focus({ preventScroll: true }); return c;
+      }
+      function close1(keep) { if (said1) said1.remove(); said1 = null; if (dirty && !keep) draw(); }
+      // a change that goes to the database: words for what can go wrong, and the key when it asks for one
+      function change(run, after1) {
+        return run().then(function (r) { return after1(r); }, function (e) {
+          if (e.why !== "key") return e.message + " Nothing was changed.";
+          var k = field("Key", { hide: true }); return card1("The database asks for its key", "It is kept in this browser, next to the address.", { go: "Go on", fields: [k], run: function () { if (!k.box.value.trim()) return Promise.resolve("Type or paste the key first."); lists.key(k.box.value); return change(run, after1); } });
+        });
+      }
+      function mine1() { // what is in Up Next, as links somebody can play again later
+        var urls = [], had = {}, no = 0; [].forEach.call(id("queue").children, function (li) { var m = $(li).data("media"), u = "", k; if (!m) return; try { u = formatURL(m); k = lists.item(u); } catch (e) { k = null; } if (!k || k.type !== m.type) no++; else if (!had[k.key]) { had[k.key] = 1; urls.push(u); } }); return { urls: urls, no: no };
+      }
+      function left(no) { return no ? " " + videos(no) + " can\u2019t be saved, because " + (no === 1 ? "it has" : "they have") + " no link." : ""; }
+      function put(name, was, text) { // save under this name; asks before it replaces anything
+        var q = mine1(); if (!q.urls.length) return Promise.resolve("There is nothing in Up Next to save.");
+        return change(function () { return lists.save(name, q.urls, was || ""); }, function (r) {
+          if (!r) { toast("Saved \u201C" + name + "\u201D, " + videos(q.urls.length)); openL = name; dirty = true; return; }
+          return card1("Replace \u201C" + name + "\u201D?", (r.changed ? "Somebody changed it a moment ago. " : "") + "It has " + videos(r.there) + ". They go, and the " + n1(q.urls.length) + " from Up Next take their place.", { go: "Replace", danger: 1, run: function () { return put(name, r.sig); } });
+        });
+      }
+      function saveAs() {
+        var q = mine1(), f = field("Name", { max: 80, hint: "Friday, 2 January" }); if (!q.urls.length) return toast("There is nothing in Up Next to save.");
+        card1("Save Up Next as a list", videos(q.urls.length) + "." + left(q.no), { go: "Save", fields: [f], run: function () { var n = f.box.value.trim(); return !n || n === "__proto__" ? Promise.resolve("Give it a name.") : put(n); } });
+      }
+      function rename() {
+        var a = openL, f = field("Name", { max: 80, is: a }); card1("Rename this list", "", { go: "Rename", fields: [f], run: function () {
+          var n = f.box.value.trim(); if (!n || n === "__proto__") return Promise.resolve("Give it a name."); if (n === a) return Promise.resolve();
+          return change(function () { return lists.rename(a, n); }, function (r) { if (r) return r.taken ? "There is already a list called \u201C" + n + "\u201D." : "Somebody removed or renamed this list a moment ago."; if (openL === a) openL = n; dirty = true; });
+        } });
+      }
+      function removing(name, r) {
+        var was = r ? r.sig : lists.sig(name), n = r ? r.there : lists.items(name).length;
+        return card1("Delete \u201C" + name + "\u201D?", (r ? "Somebody changed it a moment ago. " : "") + "The list of " + videos(n) + " goes for good, for everybody who uses this database.", { go: "Delete", danger: 1, run: function () { return change(function () { return lists.remove(name, was); }, function (x) { if (x) return removing(name, x); toast("Deleted \u201C" + name + "\u201D"); if (openL === name) openL = ""; dirty = true; }); } });
+      }
+      function leave() { var t = lists.is().theirs; card1("Disconnect your lists?", "The address is forgotten here. The lists themselves stay in the database." + (t ? " The saved-playlists userscript keeps its own copy of the address." : ""), { go: "Disconnect", run: function () { openL = ""; lists.forget(); } }); }
+
+      /* adding from a list */
+      function mix1(all) { all = all.slice(); for (var i = all.length; i > 1;) { var k = Math.floor(Math.random() * i--), t = all[i]; all[i] = all[k]; all[k] = t; } return all; }
+      function put1(name, all, next) {
+        if (!lists.allowed(next)) return toast("You may not add videos here right now.");
+        var one1 = all.length === 1, j = lists.add(name, all, { next: next, temp: once() }); j.one = one1 && name1(all[0]); if (!j.total && !lists.progress()) result(j);
+      }
+      function result(j) { // in one line: what went in, and what didn't and why
+        if (j.quiet) return; var t = [];
+        if (j.one) return toast(j.done ? "Added " + j.one : j.had ? "Already in Up Next" : j.lost.length ? "Couldn\u2019t add it: " + j.lost[0][1] : j.why);
+        t.push(j.why || "", j.done ? "Added " + videos(j.done) + " from " + j.name + "." : j.why ? "" : j.had && !j.lost.length ? "All of them are in Up Next already." : "Nothing was added.");
+        if (j.done && j.had) t.push(n1(j.had) + (j.had === 1 ? " was" : " were") + " there already."); if (j.more) t.push("That is the most Play Next takes at once.");
+        if (j.lost.length) t.push(n1(j.lost.length) + " couldn\u2019t be added" + (j.lost.length > 1 ? ", the first because: " : ": ") + j.lost[0][1].replace(/\.$/, "") + "."); toast(t.filter(Boolean).join(" "));
+      }
+
+      /* what the tab shows */
+      function entry(m, from) {
+        var r = el("div", "ll-item"), t = el("strong"), p = el("p"), art = el("span", "ll-art"), known = "";
+        function fill() { // again when a title comes in, or when it goes into the list
+          var now1 = lists.title(m); if (!m.key) { t.textContent = name1(m); p.textContent = "CyTube can\u2019t play this link"; return; }
+          if (!t.textContent || now1 !== known) { known = now1; t.textContent = t.title = name1(m); if (art.parentNode) { var a = picture({ type: m.type, id: m.id, title: known || m.id }); art.replaceWith(a); art = a; } }
+          p.textContent = [lists.secs(m) ? long(lists.secs(m)) : known ? "" : "Title not known yet", FROM1[m.type], from, has(here, m.key) ? "In Up Next" : ""].filter(Boolean).join(" \u00B7 ");
+        }
+        add(r, art, add(el("div"), t, p)); fill(); rows.push(fill);
+        if (m.key && lists.allowed()) { var g = el("span", "ll-pair"); [[true, "next", "Play next"], [false, "plus", "Add to end"]].forEach(function (x) { if (lists.allowed(x[0])) g.append(add(button("ll-btn", "", function () { put1(from || openL, [m], x[0]); }, x[2] + ": " + name1(m)), ic(x[1]))); }); r.append(g); }
+        return r;
+      }
+      var here = {};
+      function finder(hint1) {
+        var f = el("form", "ll-add"), i = el("input"), x = button("ll-wipe", "", function () { i.value = words = ""; body1(); i.focus(); }, "Clear"), t; i.type = "text"; i.placeholder = hint1; i.setAttribute("aria-label", hint1); i.autocomplete = "off"; i.spellcheck = false; i.value = words; x.append(ic("close")); x.hidden = !words;
+        i.addEventListener("input", function () { words = i.value; x.hidden = !words; clearTimeout(t); t = setTimeout(body1, 120); }); f.addEventListener("submit", function (e) { e.preventDefault(); });
+        i.addEventListener("keydown", function (e) { if (e.key === "Escape" && words) { e.preventDefault(); e.stopPropagation(); x.click(); } }); return add(f, ic("find"), i, x);
+      }
+      function fits(t) { var w = low(words).split(/\s+/).filter(Boolean); t = low(t); return w.every(function (x) { return t.indexOf(x) >= 0; }); }
+      var part = null;
+      function body1() { // the rows under the search field
+        if (!part) return; part.textContent = ""; rows = []; further = null; here = lists.queued(); var w = words.trim();
+        if (openL) {
+          var all = lists.items(openL).filter(function (m) { return !w || fits(name1(m)); }); if (!all.length) return void part.append(el("p", "ll-hint", w ? "Nothing in this list for \u201C" + w + "\u201D." : "This list is empty."));
+          further = grow(part, all, function (m) { return entry(m, ""); }); return;
+        }
+        lists.names().filter(function (n) { return !w || fits(n); }).forEach(function (n) {
+          var all = lists.items(n), a = el("span", "ll-stack"), l = length(all, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; });
+          all.filter(function (m) { return ground.preview(m); }).slice(0, 3).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
+          var r = add(el("div", "ll-saved"), a, add(b, el("strong", "", n), el("small", "", videos(all.length) + (l ? " \u00B7 " + l : "")))), nx = lists.allowed(true); if (lists.allowed() && all.length) r.append(button("ll-pill", "3 random", function () { put1(n, mix1(all.filter(function (m) { return !has(lists.queued(), m.key); })).slice(0, 3), nx); }, "Add 3 random ones from " + n + (nx ? " to play next" : " to the end")));
+          part.append(r);
+        });
+        if (w) { // and the videos in all of them
+          var hits = [], got = {}; lists.names().forEach(function (n) { lists.items(n).forEach(function (m) { if (m.key && !got[m.key] && lists.title(m) && fits(lists.title(m))) { got[m.key] = 1; hits.push([m, n]); } }); });
+          if (hits.length) further = grow(part, hits, function (x) { return entry(x[0], x[1]); }); else if (!part.firstChild) part.append(el("p", "ll-hint", "Nothing in your lists for \u201C" + w + "\u201D."));
+        } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Save Up Next as the first one."));
+      }
+      function connectForm() {
+        var a = field("Address", { hide: true, hint: "https://script.google.com/macros/\u2026" }), d = field("Database id", { hide: true }), k = field("Key, if it has one", { hide: true }), f = el("form", "ll-join"), say = el("p", "ll-bad"), go = el("button", "ll-pill ll-main", "Connect"); go.type = "submit"; say.setAttribute("role", "alert");
+        add(f, el("strong", "", "Connect your lists"), el("p", "", "Paste the address of your saved-playlists database, once. It stays in this browser and is used for nothing but reaching that database. Nobody else in the room sees it."), a, d, k, say, go);
+        f.addEventListener("submit", function (e) { e.preventDefault(); say.textContent = lists.connect(a.box.value, d.box.value, k.box.value); });
+        f.sync1 = function () { var s = lists.is(); go.disabled = s.busy === "read"; go.textContent = go.disabled ? "Connecting\u2026" : "Connect"; if (s.bad) say.textContent = s.bad; }; f.sync1(); return f;
+      }
+      function draw() {
+        if (panel.tab !== "lists" || !panel.open) { dirty = true; return; } if (said1) { dirty = true; return; } // never under somebody's hands
+        var s = lists.is(), old = one(".ll-join", box), now1 = !s.ready && (!s.connected || s.trying) ? "join" : !s.ready ? s.bad ? "bad" : "wait" : openL; dirty = false; heading();
+        if (now1 === "join" && old) return old.sync1();
+        var y = now1 === last1 ? box.scrollTop : 0; last1 = now1; box.textContent = ""; part = null; rows = []; further = null;
+        if (now1 === "join") return void box.append(connectForm());
+        if (!s.ready) return void add(box, el("p", "ll-hint", s.bad || "Getting your lists\u2026"), s.bad ? add(el("div", "ll-where ll-pad"), button("ll-pill ll-main", "Try again", function () { lists.pull().catch(function () {}); }), button("ll-pill", "Disconnect\u2026", leave)) : null);
+        if (openL && lists.names().indexOf(openL) < 0) openL = "";
+        var name = openL, all = name ? lists.items(name) : [], top = el("div", "ll-ltop"), more = button("ll-btn", "", function () { menu(name ? listPage : allPage, more); }, name ? "Rename, replace or delete this list" : "More about your lists"); more.append(ic("more")); more.setAttribute("aria-haspopup", "menu");
+        if (name) add(top, add(button("ll-up1", "", function () { openL = ""; words = ""; draw(); }), ic("back"), el("span", "", "All lists")), more); else add(top, finder("Search your lists"), more); box.append(top);
+        if (s.bad) box.append(el("p", "ll-hint", "These are from earlier. " + s.bad));
+        if (name) { if (lists.allowed()) box.append(adding(name, all)); else box.append(el("p", "ll-hint", "You can look, but only people allowed to add videos can use these here.")); box.append(finder("Search in this list")); }
+        part = el("div", "ll-part"); box.append(part); body1(); box.scrollTop = y;
+        if (!name) add(box, add(el("div", "ll-where ll-pad"), button("ll-pill", "Save Up Next as a list\u2026", saveAs)));
+      }
+      function adding(name, all) {
+        var c = el("div", "ll-put"), g = el("div", "ll-seg"), n = el("input", "form-control"), nx = lists.allowed(true), full = button("ll-pill ll-main", "", function () { put1(name, all, where1 === "next"); }), sh = button("ll-pill", "Shuffled", function () { put1(name, mix1(all), where1 === "next"); }), rnd = button("ll-pill", "Random", function () { some = Math.max(1, Math.min(500, parseInt(n.value, 10) || 1)); n.value = some; var free = lists.queued(); put1(name, mix1(all.filter(function (m) { return !has(free, m.key); })).slice(0, some), where1 === "next"); });
+        if (!nx) where1 = "end"; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "Where they go"); n.type = "number"; n.min = 1; n.max = 500; n.value = some; n.setAttribute("aria-label", "How many random ones"); n.addEventListener("change", function () { some = Math.max(1, Math.min(500, parseInt(n.value, 10) || 1)); });
+        function mark() { [].forEach.call(g.children, function (b) { flip(b, b.dataset.is === where1); }); var cutoff = where1 === "next" && all.length > lists.most; full.textContent = (cutoff ? "First " : "All ") + n1(cutoff ? lists.most : all.length); full.disabled = sh.disabled = rnd.disabled = !all.length; }
+        [["end", "Add to end"], ["next", "Play next"]].forEach(function (x) { if (x[0] === "next" && !nx) return; var b = button("", x[1], function () { where1 = x[0]; mark(); }); b.setAttribute("role", "radio"); b.dataset.is = x[0]; g.append(b); });
+        add(c, nx ? g : null, add(el("div", "ll-where"), full, sh, add(el("span", "ll-some"), n, rnd))); mark(); return c;
+      }
+      function allPage(line) { pop.append(row("Save Up Next as a List\u2026", function () { shut(); saveAs(); })); pop.append(row("Read the Lists Again", function () { shut(); lists.pull().catch(function () {}); })); line(); pop.append(row("Disconnect\u2026", function () { shut(); leave(); })); }
+      function listPage(line) {
+        var name = openL; add(pop, row("Rename\u2026", function () { shut(); rename(); }), row("Replace with Up Next\u2026", function () { shut(); var was = lists.sig(name), q = mine1(); if (!q.urls.length) return toast("There is nothing in Up Next to save."); card1("Replace \u201C" + name + "\u201D?", "It has " + videos(lists.items(name).length) + ". They go, and the " + n1(q.urls.length) + " from Up Next take their place." + left(q.no), { go: "Replace", danger: 1, run: function () { return put(name, was); } }); }));
+        line(); pop.append(row("Delete\u2026", function () { shut(); removing(name); }, { danger: 1 }));
+      }
+      box.addEventListener("scroll", function () { if (further) further(box); }, { passive: true });
+      function marks() { if (panel.tab !== "lists" || !rows.length) return; here = lists.queued(); rows.forEach(function (f) { f(); }); }
+      var soon; lists.on(function (what) {
+        if (what === "job") return strip(); if (what && what.lost) return result(what);
+        if (what === "doc" && lists.is().ready && panel.tab === "lists") lists.library(); if (what === "busy") return;
+        clearTimeout(soon); soon = setTimeout(draw, what === "titles" ? 50 : 0);
+      });
+      // while videos go in, one line says so on every tab, with a way to stop
+      var feedT = el("span"), feedB = el("i"), feedX = button("ll-pill", "Stop", function () { lists.cancel(); }); add(feed, feedB, feedT, feedX); feed.setAttribute("role", "status");
+      function strip() { var p = lists.progress(); feed.hidden = !p || p.quiet || p.of < 2; if (feed.hidden) return; feedT.textContent = p.off ? "Waiting for CyTube to come back\u2026" : "Adding " + p.name + ": " + n1(p.at) + " of " + n1(p.of) + (p.secs > 5 ? " \u00B7 " + long(p.secs < 60 ? Math.ceil(p.secs / 5) * 5 : p.secs) + " left" : ""); feedB.style.width = 100 * p.at / p.of + "%"; }
+      return { box: box, marks: marks, title: function () { return openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (!s.ready) return ""; if (openL) { var all = lists.items(openL), l = length(all); return videos(all.length) + (l ? " \u00B7 " + l : ""); } return count(lists.names().length, "list"); },
+        shown: function () { lists.fresh(); if (lists.is().ready) lists.library(); draw(); } };
+    })();
+
     /* ----- put together ----- */
-    side.append(add(el("header", "ll-title"), add(el("div"), h2, sub), lookB, fullB, moreB), add(two, wheelB, skipB), form, find, card("poll", "Poll", true), card("list"), card("notice", "Notice", true), card("chat"), tabBar);
+    side.append(add(el("header", "ll-title"), add(el("div"), h2, sub), lookB, fullB, moreB), add(two, wheelB, skipB), form, find, card("poll", "Poll", true), card("list"), card("notice", "Notice", true), card("chat"), feed, tabBar); if (S.LISTS) place1("lists", "Lists", "lists", saved);
     deck.append(add(el("div", "ll-now"), who)); fold("poll", false); fold("notice", false);
     // CyTube's own pieces, moved into place. Safe to run again after CyTube's layout code has shuffled them.
     function arrange() {
@@ -1984,7 +2288,7 @@ var LAMPLIGHT_SETTINGS = {
       watch(id("pollwrap"), heading, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
       watch(id("queuefail"), function (r) { r.forEach(function (x) { [].forEach.call(x.addedNodes, function (n) { var a = n.nodeType === 1 && (n.matches(".alert") ? n : one(".alert", n)); if (a) { var c = $(a).clone(); c.find("button, strong, .label").remove(); c.find("a").before(" "); toast(c.text().replace(/\s+/g, " ").trim()); $(n).remove(); } }); }); }, { childList: true, subtree: true }); // "couldn't add that". Taken away, or CyTube would only count the next one
     }
-    return { begin: begin, arrange: arrange, tidy: tidy, sync: sync, mirror: mirror, unread: unread, open: open, show: show, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
+    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, sync: sync, mirror: mirror, unread: unread, open: open, show: show, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
   })();
 
   /* ===== joining CyTube's page ===== */
@@ -2134,7 +2438,7 @@ var LAMPLIGHT_SETTINGS = {
   }
 
   body.classList.add("ll"); if (id("chatline") && !id("chatline").placeholder) id("chatline").placeholder = "Say something";
-  frame.begin();
+  lists.begin(); frame.begin();
   CHANNEL.motd = CHANNEL.motd || ""; if (id("cs-motdtext")) id("cs-motdtext").value = untag(id("cs-motdtext").value);
   nowPlaying(); pollBars(); catchUp();
   var kept = tagged(CHANNEL.motd); if (kept) mergeLook(kept);
@@ -2144,7 +2448,7 @@ var LAMPLIGHT_SETTINGS = {
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.LAMPLIGHT = {
-    wheel: wheel, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
+    wheel: wheel, lists: lists, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();
