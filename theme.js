@@ -49,8 +49,15 @@ var LAMPLIGHT_SETTINGS = {
   // How much MST3K Moving moves: "barely", "little", "lively" or "never". Or give the least and the most seconds from one movement to the next, for example [5, 15].
   // Everybody needs the same setting to see the same thing: after a change, people see it once they reload the page.
   MOVING_FIGURES: "lively",             // turning, nodding, leaning, laughing.   barely 20 to 60 s, little 8 to 30 s, lively 2.5 to 9 s
-  MOVING_ARM: "little"                  // the arm going up to point.   barely 8 to 15 min, little 3 to 6 min, lively 35 to 90 s
+  MOVING_ARM: "little",                 // the arm going up to point.   barely 8 to 15 min, little 3 to 6 min, lively 35 to 90 s
+
+  // The channel's notice (CyTube calls it the MOTD). false = never shown in the room. The room's mode is still remembered in it, unseen.
+  SHOW_NOTICE: false
 };
+/* A channel can change any setting above without its own copy of this file: in Channel Settings, Edit, Javascript, write for example
+     window.LAMPLIGHT_CHANNEL = { SHOW_NOTICE: true, WHO_CAN_SPIN: "moderators" };
+   Only names that exist above are taken. */
+(function (mine) { if (mine && typeof mine === "object") Object.keys(mine).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(LAMPLIGHT_SETTINGS, k)) LAMPLIGHT_SETTINGS[k] = mine[k]; }); })(window.LAMPLIGHT_CHANNEL);
 /* ==================== END OF SETTINGS ====================
 
    How the room stays in step. There is no server of ours, so everything travels as ordinary chat sentences:
@@ -1560,7 +1567,7 @@ var LAMPLIGHT_SETTINGS = {
     }
     if (!panels.hidden) {
       var list = [row("menuitem", false, "Video only", "Bring everything back from the edge of the window, or with Esc", videoOnly, ""), el("h4", "", "Show on my screen")];
-      ["top", "deck", "notice", "poll", "list", "chat", "people"].forEach(function (k) { list.push(row("menuitemcheckbox", shows[k], NAMES[k], "", function () { set(k, !shows[k]); }, "ll-switch")); });
+      ["top", "deck", "notice", "poll", "list", "chat", "people"].forEach(function (k) { if (k === "notice" && !S.SHOW_NOTICE) return; list.push(row("menuitemcheckbox", shows[k], NAMES[k], "", function () { set(k, !shows[k]); }, "ll-switch")); });
       list.push(el("h4", "", "Everything")); list.push(row("menuitem", false, "Open it all", "", function () { Object.keys(shows).forEach(function (k) { shows[k] = true; }); store("panels", shows); apply(); }, ""));
       var credit = document.querySelector("#footer .credit"); if (credit) list.push(credit.cloneNode(true));
       fill(panels, list);
@@ -1572,7 +1579,7 @@ var LAMPLIGHT_SETTINGS = {
     cards.list.small.textContent = text;
     cards.chat.small.textContent = shows.chat ? "" : cards.chat.last || (here ? here + " here" : "");
     var motd = id("motd"), poll = document.querySelector("#pollwrap .well"), hasMotd = motd && (motd.textContent.trim() || motd.querySelector("img, iframe, video"));
-    cards.notice.box.hidden = !hasMotd; cards.notice.small.textContent = shows.notice || !hasMotd ? "" : motd.textContent.trim();
+    cards.notice.box.hidden = !hasMotd || !S.SHOW_NOTICE; cards.notice.small.textContent = shows.notice || !hasMotd ? "" : motd.textContent.trim();
     cards.poll.box.hidden = !poll; var h = document.querySelector("#pollwrap .well h3"); cards.poll.small.textContent = shows.poll || !h ? "" : h.textContent;
     var active = document.querySelector("#queue > .queue_active"), nx = active ? $(active).nextAll(".queue_entry").first() : $("#queue > li").first(), n = id("ll-next");
     if (!nx.length && active) nx = $("#queue > li").first().not(active);
