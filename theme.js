@@ -699,7 +699,6 @@ var LAMPLIGHT_SETTINGS = {
     if (kind === "over") {
       look.over = key = overKey(key); settled();
       var o = S.OVERLAYS[key];
-      over.hidden = !o; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : "";
       if (o && o.picture) look4(key, address(o.picture));
       moving.show(key, at);
     } else {
@@ -845,6 +844,7 @@ var LAMPLIGHT_SETTINGS = {
 
     /* on the page */
     var host0 = el("div"), host = null, stage, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
+    var fade = null, IN = 400, OUT = 200, FADE = 800; // the whole picture comes and goes softly, by CyTube's clock: from IN after it was switched on (time for the picture to get here; then LEAD is up and they walk in), or OUT after it was switched off
     var cast, act = null, film = {}, came = false, off = 0, went = "", late; // act: the walk under way. film: the sheets here so far. off: when it was switched off, while they are leaving
     function css(p) { return "translate(" + p[0] + "px," + p[1] + "px) rotate(" + p[2] + "deg) scale(" + p[3] + ",1)"; }
     function shift(k, from, to, ms, gone, curve) {
@@ -864,6 +864,15 @@ var LAMPLIGHT_SETTINGS = {
     function able(o) { return o && o.moving && !calm.matches && window.ResizeObserver && host0.animate && Image.prototype.decode; }
     function comes() { return on + LEAD + lasts("enter"); } // when they have sat down, if they walk in
     function rest(ms) { Object.keys(parts).forEach(function (k) { shift(k, getComputedStyle(parts[k]).transform, css(idle(k)), ms, 0, "ease-in-out"); }); }
+    function unfade() { if (!fade) return; clearTimeout(fade.timer); fade.run.cancel(); fade = null; }
+    function dim(at, up, then) { // false: there is nothing to fade. It starts from however it looks now
+      var from = fade ? +getComputedStyle(over).opacity : up ? 0 : 1; if (calm.matches || document.hidden || !over.animate || !at || clock() > at + FADE) { unfade(); return false; }
+      unfade(); fade = { at: at, up: up, then: then, run: over.animate([{ opacity: from }, { opacity: up ? 1 : 0 }], { duration: FADE, easing: "ease-in-out", fill: "both" }) }; pinFade(); return true;
+    }
+    function pinFade() { // like pin, for the fade
+      clearTimeout(fade.timer); fade.base = clock() - performance.now(); fade.run.startTime = performance.now() - (clock() - fade.at);
+      fade.timer = setTimeout(safe(function () { if (!fade) return; if (clock() < fade.at + FADE - 20) return pinFade(); var then = fade.then; if (then) then(); else unfade(); }), Math.max(0, fade.at + FADE - clock()));
+    }
     function halt() { if (!act) return; act.runs.forEach(function (r) { r.cancel(); }); act.boxes.forEach(function (b) { b.remove(); }); cast.style.visibility = ""; act = null; }
     function walk(kind, at, then) { // from wherever it should be by now
       halt(); clearTimeout(timer); var p = script(kind), w = WALKS[kind], ms = lasts(kind), go = el("div", "ll-mv-walk"), runs = [], boxes = [go];
@@ -892,9 +901,9 @@ var LAMPLIGHT_SETTINGS = {
     function leave(at) { // true if they walk out by themselves
       var here = clock(); if (!host || document.hidden || !S.MOVING_WALK || !film.leave || act || !at || here > at + SETTLE + lasts("leave") || on && at < comes()) return false;
       off = at; clearTimeout(timer); base = here - performance.now(); over.hidden = false; over.style.backgroundImage = "none";
-      var ms = Math.max(0, at + SETTLE - here); rest(ms); timer = setTimeout(safe(function () { rest(0); walk("leave", off + SETTLE, gone); }), ms); return true;
+      var ms = Math.max(0, at + SETTLE - here); rest(ms); timer = setTimeout(safe(function () { rest(0); walk("leave", off + SETTLE, function () { if (!dim(off + SETTLE + lasts("leave"), false, gone)) gone(); }); }), ms); return true; // they are out of sight by then: only the seats are left to fade
     }
-    function gone() { stop(); over.hidden = !key; }
+    function gone() { stop(); unfade(); picture(); }
     function begin() {
       halt(); if (film.enter && clock() < comes()) { came = true; Object.keys(parts).forEach(function (k) { shift(k, "", css(idle(k)), 0, 0); }); return walk("enter", on + LEAD, seated); }
       if (film.enter) { delete film.enter; fetchOut(); }
@@ -918,7 +927,7 @@ var LAMPLIGHT_SETTINGS = {
       stop(); var o = S.OVERLAYS[key], mine = run; if (!able(o)) return;
       var pics = {}, names = Object.keys(PIECES), walks = null, left = comes() - clock();
       if (on && S.MOVING_WALK && o.walk && left > 300) { // they are about to walk in, or doing so: nobody sits there yet. Should their pictures not be here by the time they sit, they are seen seated
-        over.style.backgroundImage = "none"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
+        over.style.backgroundImage = "url(" + JSON.stringify(address(o.moving + "seats.png")) + ")"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
         walks = Promise.race([fetchWalk("enter", o), new Promise(function (r) { setTimeout(r, left); })]).then(function (got) { if (mine === run && got) film.enter = got; }).catch(function () { if (mine === run && !host) picture(); });
       }
       Promise.all([walks].concat(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + k + ".png"); return i.decode(); }))).then(function () {
@@ -935,19 +944,24 @@ var LAMPLIGHT_SETTINGS = {
       }).catch(function () { if (mine === run) giveUp(); });
     }
     function still() { stop(); picture(); }
-    function picture() { var o = S.OVERLAYS[key]; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
+    function picture() { var o = S.OVERLAYS[key]; over.hidden = !o; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
     function giveUp() { if (off) return gone(); stiff[key] = 1; still(); menus(); } // whatever goes wrong with the moving one, the still one is what people see
     function safe(fn) { return function () { try { fn(); } catch (e) { giveUp(); } }; }
-    document.addEventListener("visibilitychange", safe(function () { if (!host) return; if (off) gone(); else if (document.hidden) { clearTimeout(timer); halt(); } else if (due) place(); else begin(); }));
-    if (calm.addEventListener) calm.addEventListener("change", function () { if (key) setLook("over", key, lookAt.over, true, hearsay("over")); else if (off) gone(); });
+    document.addEventListener("visibilitychange", safe(function () { if (off) return gone(); if (!host) return; if (document.hidden) unfade(); if (off) gone(); else if (document.hidden) { clearTimeout(timer); halt(); } else if (due) place(); else begin(); }));
+    if (calm.addEventListener) calm.addEventListener("change", function () { if (key) { unfade(); setLook("over", key, lookAt.over, true, hearsay("over")); } else if (off) gone(); });
     return {
       show: function (k, at) { // at: when it was switched, by CyTube's clock, or 0 if that isn't known for certain
         if (at < 2 || at === joinedAt && !exact || clock() < at - 3000) at = 0;
-        safe(function () { var was = key; key = k; if (was && !k && leave(at)) { went = was; return; } timetable(at); start(); })();
+        safe(function () {
+          var was = key, back = fade && !fade.up; key = k;
+          if (was && !k) { if (leave(at)) { went = was; return; } went = ""; off = at; if (!dim(at && at + OUT, false, gone)) gone(); return; } // no walk: as they are, seats and all
+          var bare1 = over.hidden; if (off) stop(); picture(); if (!was && k) { if (!(fade || bare1) || !dim(at && at + IN, true)) unfade(); } else if (back || !k) unfade();
+          timetable(at); start();
+        })();
       },
-      leaving: function () { return off ? went : ""; }, skip: function () { if (off) gone(); },
+      leaving: function () { return off ? went : ""; }, fading: function () { return fade ? { up: fade.up, at: +fade.run.currentTime, ms: FADE, from: fade.at } : null; }, skip: function () { if (off) gone(); },
       // the page has learned more about CyTube's clock
-      clock: safe(function () { if (!host || document.hidden) return; if (act) { if (Math.abs(clock() - performance.now() - base) > 20) { if (act.kind === "leave" || clock() < comes()) pin(); else seated(); } return; } if (off) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
+      clock: safe(function () { if (fade && Math.abs(clock() - performance.now() - fade.base) > 20) pinFade(); if (fade && !fade.up) return; if (!host || document.hidden) return; if (act) { if (Math.abs(clock() - performance.now() - base) > 20) { if (act.kind === "leave" || clock() < comes()) pin(); else seated(); } return; } if (off) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
       info: function () { return { up: !!host, walk: act && { kind: act.kind, at: +act.runs[0].currentTime, ms: act.ms, places: [act.go].concat(act.boxes.slice(1).map(function (b) { return b.firstChild; })).map(function (e) { return getComputedStyle(e).transform; }) }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
       pose: pose, timetable: timetable, pieces: Object.keys(PIECES).slice(1),
       starts: function (r, a, b) { var w = rows[r], o = []; if (w) for (var n = Math.floor(a / w.gap); startOf(w, n) < b; n++) if (startOf(w, n) >= a) o.push([startOf(w, n), r ? "arm" : whose(n)]); return o; }
@@ -1144,7 +1158,7 @@ var LAMPLIGHT_SETTINGS = {
   var prefs = $.extend({ sound: S.SOUND_ON, volume: S.SOUND_VOLUME, auto: S.OPENS_FOR_EVERYONE, face: S.WHEEL_LOOK }, load("prefs", {}));
   if (!has(LEVELS, prefs.volume)) prefs.volume = has(LEVELS, S.SOUND_VOLUME) ? S.SOUND_VOLUME : "normal";
   var sound = (function () {
-    var ac = null, hiss = null, out1, asked = 0, clicks = 0, trouble = "", mark = null;
+    var ac = null, hiss = null, taps = null, out1, asked = 0, clicks = 0, trouble = "", mark = null;
     // The last step keeps the loudest moments rounded instead of clipped. It is a fixed curve and not the browser's own
     // compressor: Firefox's compressor swallows a short click that follows silence (1/19 of the energy of Edge's).
     var ROOM = 4;
@@ -1156,7 +1170,25 @@ var LAMPLIGHT_SETTINGS = {
       hiss = ac.createBuffer(1, Math.round(ac.sampleRate * 0.6), ac.sampleRate);
       for (var d = hiss.getChannelData(0), k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
       ac.onstatechange = function () { wheel.refresh(); };
+      ready();
     }
+    // The clicks are worked out once, beforehand, from light to heavy, and then played like a recording. Put together on the spot, a click
+    // that comes late (a busy page, or a clock that runs behind) has lost its loud beginning; a recording that comes late is late, but whole.
+    var STEPS = 12, KINDS = 3, SLOT = 0.14;
+    function ready() {
+      taps = null;
+      var mine = ac, to = out1, Off = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!Off) return;
+      try {
+        var off = new Off(1, Math.ceil(ac.sampleRate * SLOT * (STEPS + 1) * KINDS), ac.sampleRate);
+        off.oncomplete = function (e) { if (ac === mine) taps = e.renderedBuffer; };
+        ac = off; out1 = off.destination;
+        for (var i = 0; i < (STEPS + 1) * KINDS; i++) knock(i * SLOT, Math.floor(i / KINDS) / STEPS);
+        ac = mine; out1 = to;
+        var p = off.startRendering(); if (p && p.catch) p.catch(function () {});
+      } catch (e) { ac = mine; out1 = to; trouble = String(e); }
+    }
+    // a flap slapping past a peg: a sharp click, a woody knock, and more weight as the wheel slows
+    function knock(t, slow) { var v = CLACK; noise(t, 2600 - 900 * slow, 1.2, (0.5 + 0.35 * slow) * v, 0.028 + 0.02 * slow); tone(t, 420 - 130 * slow, (0.22 + 0.3 * slow) * v, 0.05 + 0.05 * slow, "triangle", 0.001, 160); }
     function level() { if (out1) out1.gain.value = LEVELS[prefs.volume] / ROOM; }
     // a press that should have started the sound, and a while later it still isn't running, or its clock stands still
     function stuck() { return performance.now() - asked > 1500 && (ac.state !== "running" || frozen()); }
@@ -1189,9 +1221,12 @@ var LAMPLIGHT_SETTINGS = {
         setTimeout(function () { wheel.refresh(); }, 900);
       },
       // for finding out why somebody hears nothing: LAMPLIGHT.sound.info()
-      info: function () { return { wanted: !!prefs.sound, volume: prefs.volume, state: ac ? ac.state : "never started", running: on(), clock: ac ? +ac.currentTime.toFixed(2) : null, rate: ac ? ac.sampleRate : null, clicksMade: clicks, pressed: navigator.userActivation ? navigator.userActivation.hasBeenActive : "unknown", trouble: trouble }; },
-      // a flap slapping past a peg: a sharp click, a woody knock, and more weight as the wheel slows
-      clack: function (slow) { if (!on()) return; clicks++; var t = soonest(), v = CLACK; noise(t, 2600 - 900 * slow, 1.2, (0.5 + 0.35 * slow) * v, 0.028 + 0.02 * slow); tone(t, 420 - 130 * slow, (0.22 + 0.3 * slow) * v, 0.05 + 0.05 * slow, "triangle", 0.001, 160); },
+      info: function () { return { wanted: !!prefs.sound, volume: prefs.volume, state: ac ? ac.state : "never started", running: on(), clock: ac ? +ac.currentTime.toFixed(2) : null, rate: ac ? ac.sampleRate : null, clicksMade: clicks, readyMade: !!taps, pressed: navigator.userActivation ? navigator.userActivation.hasBeenActive : "unknown", trouble: trouble }; },
+      clack: function (slow) {
+        if (!on()) return;
+        clicks++; if (!taps) return knock(soonest(), slow);
+        var s = ac.createBufferSource(); s.buffer = taps; s.connect(out1); s.start(soonest(), (Math.round(slow * STEPS) * KINDS + Math.floor(Math.random() * KINDS)) * SLOT, SLOT - 0.005);
+      },
       win: function () {
         if (!on()) return;
         var t = soonest() + 0.02, v = FANFARE;
