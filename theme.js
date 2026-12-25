@@ -9,6 +9,7 @@ var LAMPLIGHT_SETTINGS = {
   WHO_CAN_SWITCH_MODES: "everyone",     // turn anime night on or off for the whole room
   WHO_CAN_SWITCH_OVERLAYS: "everyone",  // put a picture over the video for the whole room
   WHO_CAN_SWITCH_BACKGROUND: "moderators", // change the room's Background from the Look menu. Everybody else doesn't see that part of the menu
+  WHO_CAN_RUN_THE_STATION: "moderators", // start and stop the Station (see STATION). Everybody else sees only what is on
 
   // The wheel
   SPIN_SECONDS: 7,                      // how long a spin lasts (each one varies by up to half a second)
@@ -64,7 +65,11 @@ var LAMPLIGHT_SETTINGS = {
 
   // Saved lists: a tab with your own lists of videos, kept in the database of the "saved playlists" userscript. Each person connects their own,
   // and its address stays in their browser: never write it in here. Anyone who hasn't connected one sees only a short form in that tab. false = no tab.
-  LISTS: true
+  LISTS: true,
+
+  // The Station: a tab where a moderator turns the room into a TV channel, with shows from the saved lists and ads between them. The page of whoever
+  // starts it does the work, and when that person leaves, another moderator's page carries on. It needs LISTS. false = no tab.
+  STATION: true
 };
 /* A channel can change any setting above without its own copy of this file: in Channel Settings, Edit, Javascript, write for example
      window.LAMPLIGHT_CHANNEL = { SHOW_NOTICE: true, WHO_CAN_SPIN: "moderators" };
@@ -110,8 +115,16 @@ var LAMPLIGHT_SETTINGS = {
   // CyTube takes the script tag out of the page as soon as it has run, so its address has to be read now
   var FROM = (document.currentScript || document.querySelector('script[src*="theme.js"]') || {}).src || (document.getElementById("chanexternalcss") || {}).href || document.baseURI;
   var S = LAMPLIGHT_SETTINGS, $ = window.jQuery, body = document.body, root = document.documentElement;
-  var WHEEL = "\uD83C\uDFA1", ROOM = "\uD83C\uDFA8", SEP = " \u2022 ", SECRET = "lamplight:", MAX = 100, LONGEST = 110;
-  var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var WHEEL = "\uD83C\uDFA1", ROOM = "\uD83C\uDFA8", TV = "\uD83D\uDCFA", SEP = " \u2022 ", SECRET = "lamplight:", MAX = 100, LONGEST = 110;
+  var calm = window.matchMedia("(prefers-reduced-motion: reduce)"), ON = S.STATION && S.LISTS;
+  var PAGE = ("000" + Math.floor(Math.random() * 1679616).toString(36)).slice(-4); // this page's own mark: one account can have two pages open
+
+  // an invite link has the address of somebody's saved lists behind the #. It leaves the address bar before anything else happens
+  var LINKED = linked();
+  function linked() {
+    var t = location.hash.slice(1); if (!/(^|&)lists=/.test(t)) return "";
+    try { history.replaceState(history.state, "", location.pathname + location.search); } catch (e) { location.hash = ""; } return t;
+  }
 
   /* ===== small helpers ===== */
   function id(x) { return document.getElementById(x); }
@@ -163,10 +176,10 @@ var LAMPLIGHT_SETTINGS = {
     clearTimeout(w.timer);
     w.timer = setTimeout(function () { if (waiting !== w) return; if (++w.tries > 2) giveUp("Chat didn't take that. You may be muted or offline."); else send(); }, 3500);
   }
-  function giveUp(why) { var w = waiting; if (w) clearTimeout(w.timer); waiting = null; out = []; pending = []; wheel.busy = false; wheel.tell(why); wheel.refresh(); }
+  function giveUp(why) { var w = waiting, lost = [w].concat(out); if (w) clearTimeout(w.timer); waiting = null; out = []; station.unsent(lost); pending = []; wheel.busy = false; wheel.tell(why); wheel.refresh(); }
   function heard(user, text) {
     var a = parse(text), b = waiting && parse(waiting.msg);
-    if (!waiting || !waiting.sent || !same(user, CLIENT.name) || !(text === waiting.msg || a && b && a.kind === b.kind)) return;
+    if (!waiting || !waiting.sent || !same(user, CLIENT.name) || !(text === waiting.msg || a && b && a.kind === b.kind && a.page === b.page)) return;
     clearTimeout(waiting.timer); waiting = null; pump();
   }
 
@@ -203,6 +216,13 @@ var LAMPLIGHT_SETTINGS = {
       if (t === "took the picture off the video") return { kind: "over", key: "" };
       return null;
     }
+    if (ON && raw.indexOf(TV) === 0) { // anything else that starts with a television is ordinary chat
+      t = dec(raw.slice(TV.length).trim()); var by = / #([a-z0-9]{4})$/.exec(t), page = by ? by[1] : ""; if (by) t = t.slice(0, -6);
+      if ((m = /^(started|carries on with|is running) the station: (.+)$/.exec(t))) return { kind: "air", act: { s: "start", c: "back", i: "on" }[m[1][0]], what: m[2], page: page };
+      if ((m = /^took over the station from (\S+)$/.exec(t))) return { kind: "air", act: "take", from: m[1], page: page };
+      if (t === "has no more videos for the station") return { kind: "air", act: "short", page: page };
+      return t === "stopped the station" ? { kind: "air", act: "stop", page: page } : t === "has played everything, so the station is off" ? { kind: "air", act: "stop", out: true, page: page } : null;
+    }
     if (raw.indexOf(WHEEL) !== 0) return /^\W*the wheel (has )?(picked|landed on|chose)\b/i.test(raw) ? { kind: "odd" } : null;
     t = dec(raw.slice(WHEEL.length).trim());
     if (t === "cleared the wheel") return { kind: "clear" };
@@ -221,7 +241,7 @@ var LAMPLIGHT_SETTINGS = {
     for (var k in set) if (same(set[k].name, name)) return { kind: kind, key: k };
     return kind === "over" && has(S.OVERLAYS, overKey(name)) ? { kind: kind, key: overKey(name) } : null;
   }
-  var RULE = { add: "WHO_CAN_EDIT_THE_WHEEL", take: "WHO_CAN_EDIT_THE_WHEEL", clear: "WHO_CAN_EDIT_THE_WHEEL", spin: "WHO_CAN_SPIN", won: "WHO_CAN_SPIN", mode: "WHO_CAN_SWITCH_MODES", ground: "WHO_CAN_SWITCH_BACKGROUND", over: "WHO_CAN_SWITCH_OVERLAYS" };
+  var RULE = { add: "WHO_CAN_EDIT_THE_WHEEL", take: "WHO_CAN_EDIT_THE_WHEEL", clear: "WHO_CAN_EDIT_THE_WHEEL", spin: "WHO_CAN_SPIN", won: "WHO_CAN_SPIN", mode: "WHO_CAN_SWITCH_MODES", ground: "WHO_CAN_SWITCH_BACKGROUND", over: "WHO_CAN_SWITCH_OVERLAYS", air: "WHO_CAN_RUN_THE_STATION" };
 
   /* ===== the room's shared state ===== */
   var picks = [];            // [{ t: title, by: who added it }], the same on every screen
@@ -323,6 +343,7 @@ var LAMPLIGHT_SETTINGS = {
     if (m.kind === "no") return turnedDown(user, m.who);
     if (m.kind === "odd" || rankOf(user, flair) < need(RULE[m.kind])) return "fake";
     if (m.kind === "mode" || m.kind === "over" || m.kind === "ground") { setLook(m.kind, m.key, time); letGo = false; note(user, m); remember(); earlier(user); return "ok"; }
+    if (m.kind === "air") return station.hear(user, m, time) === false ? "fake" : "ok";
     if (m.kind === "won") return result(user, m);
     if (m.kind === "spin") { m.kept = mayNotTake(m, user, flair); return start(user, m, time); }
     keep({ m: m, user: user, time: time });
@@ -504,7 +525,7 @@ var LAMPLIGHT_SETTINGS = {
     var now = performance.now(), quick = now - a.at < 700;
     a.at = now;
     if (!quick || same(name, CLIENT.name)) return;
-    a.at = 0; known[k] = 1;
+    a.at = 0; known[k] = 1; station.knocked(name);
     if (!inStep && !had) return;
     // The first person on the shared order answers; if they don't, the question comes again and everybody does.
     // Someone whose own list was never confirmed lets the others go first.
@@ -522,14 +543,18 @@ var LAMPLIGHT_SETTINGS = {
   function spent(n) { var now = performance.now(); if (now - usedAt > QUIET) used = 0; used += n; usedAt = now; }
   function answer(to) {
     var busy = jobs.slice(), now = performance.now(); for (var f in flying) busy.push(flying[f].job);
-    if (busy.some(function (j) { return same(j.to, to) && now - j.at < 3500; })) return; // already on its way
-    dropJobs(to); // or it got stuck, so start afresh
+    if (busy.some(function (j) { return !j.tv && same(j.to, to) && now - j.at < 3500; })) return; // already on its way
+    dropJobs(to, false); // or it got stuck, so start afresh
     var names = [], sure = inStep && !unsure();
     var data = JSON.stringify({ q: sure ? 1 : 0, w: names, l: picks.map(function (p) { var i = names.indexOf(p.by); if (i < 0) i = names.push(p.by) - 1; return [p.t, i]; }), t: stamp, e: watched(), h: newest, s: spin && !spin.unchecked ? spin.time : roomSpin, m: look.mode, o: look.over, g: look.ground, a: [lookAt.mode, lookAt.over, lookAt.ground], u: ["mode", "over", "ground"].filter(hearsay), k: runners(), r: results });
-    var code = btoa(unescape(encodeURIComponent(data))), size = room() - 40, n = Math.ceil(code.length / size), tag = (sure ? "s" : "u") + Math.random().toString(36).slice(2, 6), left = [];
-    for (var i = 0; i < n; i++) left.push({ key: tag + ":" + (i + 1), msg: SECRET + tag + ":" + (i + 1) + "/" + n + ":" + code.substr(i * size, size) });
-    jobs.push({ to: to, left: left, at: now }); post();
+    pack(to, data, sure ? "s" : "u", false);
   }
+  function pack(to, data, first, tv) {
+    var code = btoa(unescape(encodeURIComponent(data))), size = room() - 40, n = Math.ceil(code.length / size), tag = first + Math.random().toString(36).slice(2, 6), left = [];
+    for (var i = 0; i < n; i++) left.push({ key: tag + ":" + (i + 1), msg: SECRET + tag + ":" + (i + 1) + "/" + n + ":" + code.substr(i * size, size) });
+    jobs.push({ to: to, left: left, at: performance.now(), tv: tv }); post();
+  }
+  function mail(to, d) { dropJobs(to, true); pack(to, JSON.stringify(d), "t", true); } // the station's own news, the same way. It never holds up an answer, nor the other way round
   function post() {
     if (!jobs.length || Object.keys(flying).length) return; // while parts are out, the timer that sends lost ones again stays set
     clearTimeout(postTimer);
@@ -553,9 +578,10 @@ var LAMPLIGHT_SETTINGS = {
     usedAt = flying[m[1]].job.at = performance.now(); delete flying[m[1]];
     if (!Object.keys(flying).length) { clearTimeout(postTimer); postTimer = setTimeout(post, used < BATCH ? 0 : QUIET + 50); }
   }
-  function dropJobs(name) {
-    jobs = name == null ? [] : jobs.filter(function (j) { return !same(j.to, name); });
-    for (var k in flying) if (name == null || same(flying[k].job.to, name)) delete flying[k];
+  function dropJobs(name, tv) { // tv: only the station's (true), or only the others (false)
+    function gone(j) { return name == null || same(j.to, name) && (tv == null || !!j.tv === tv); }
+    jobs = jobs.filter(function (j) { return !gone(j); });
+    for (var k in flying) if (gone(flying[k].job)) delete flying[k];
     if (jobs.length && !Object.keys(flying).length) { clearTimeout(postTimer); postTimer = setTimeout(post, 300); }
   }
 
@@ -1716,7 +1742,7 @@ var LAMPLIGHT_SETTINGS = {
      The same one the "saved playlists" userscript keeps (a Google Apps Script): { version, playlists: { name: { savedAt, items: [link] } }, sync: { rev } }.
      Its address is private: whoever has it can read the lists. It stays in this browser and goes to nobody but that address: never into chat, messages, or anything shown on the page. */
   var lists = (function () {
-    var room = CHANNEL.name || "", KEY = "lists_" + room, conn = null, theirs = false, doc = null, readAt = 0, wrote = { rev: 0, at: -1e9 }, busy = "", bad = "", reading = null, subs = [], seen = {}, wanted = {}, titles = load("titles", {}), asked = 0, tried = false, trying = false;
+    var room = CHANNEL.name || "", KEY = "lists_" + room, conn = null, theirs = false, doc = null, readAt = 0, wrote = { rev: 0, at: -1e9 }, busy = "", bad = "", reading = null, subs = [], seen = {}, wanted = {}, titles = load("titles", {}), asked = 0, tried = false, trying = false, other = null, rules = { wait: 30000 };
     if (!titles || typeof titles !== "object") titles = {};
     function tell(what) { subs.forEach(function (f) { f(what); }); }
 
@@ -1725,26 +1751,49 @@ var LAMPLIGHT_SETTINGS = {
     function whole1(c) { return c && typeof c === "object" && site(c.baseUrl) && typeof c.dbId === "string" && c.dbId.trim() ? { baseUrl: site(c.baseUrl), dbId: c.dbId.trim(), token: typeof c.token === "string" ? c.token.trim() : "" } : null; }
     function raw(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
     function lookup() { // our own copy, then what the userscript left in this browser, in its order
-      conn = whole1(load(KEY, null)); theirs = false; if (conn || load(KEY + "_off", false)) return;
+      conn = whole1(load(KEY, null)); theirs = false; other = null; if (conn || load(KEY + "_off", false)) return;
       var reg = raw("ct_db_registry"), one = reg && typeof reg === "object" ? Object.keys(reg) : [], last = location.pathname.split("/").filter(Boolean).pop() || "";
-      conn = whole1(raw("ct_db_conn:" + room)) || whole1(raw("ct_db_conn:" + last)) || whole1(raw("ct_db_last_used")) || (one.length === 1 && reg[one[0]] ? whole1({ baseUrl: one[0], dbId: reg[one[0]].dbId, token: reg[one[0]].token }) : null);
-      theirs = !!conn;
+      conn = whole1(raw("ct_db_conn:" + room)) || whole1(raw("ct_db_conn:" + last));
+      theirs = !!conn; if (!conn) other = whole1(raw("ct_db_last_used")) || (one.length === 1 && reg[one[0]] ? whole1({ baseUrl: one[0], dbId: reg[one[0]].dbId, token: reg[one[0]].token }) : null); // last used in some channel, not necessarily this one: only if the person says so
     }
+    function adopt1() { return other ? connect(other.baseUrl, other.dbId, other.token) : ""; }
     function connect(link, dbId, token) { // answers with what is wrong, or "" and starts reading
       var base = site(link), q; if (!base) return "That isn\u2019t a database address. It starts with https://script.google.com/macros/";
       q = new URL(String(link).trim()).searchParams; dbId = (dbId || "").trim() || q.get("db") || ""; token = (token || "").trim() || q.get("token") || "";
       if (!dbId) return "It also needs the database id.";
       conn = { baseUrl: base, dbId: dbId, token: token }; theirs = false; doc = reading = null; bad = ""; trying = true; pull().then(function () { trying = false; store(KEY, conn); store(KEY + "_off", false); tell("doc"); }, function () { if (trying) { conn = null; trying = false; tell("doc"); } }); return "";
     }
+    /* ----- an invite link: this channel's address with the database's address behind the #, a part browsers send to no server. The key is never in it.
+       Logging in leaves the page and comes back without that part, so until it is answered the invitation waits in this tab */
+    var INVITED = "lamplight_invite_" + room, invitation = null;
+    function invite() { return conn ? location.origin + location.pathname + "#lists=" + encodeURIComponent(conn.baseUrl + "?db=" + encodeURIComponent(conn.dbId)) + (named() ? "&from=" + encodeURIComponent(CLIENT.name) : "") : ""; }
+    function invited(t) { // nothing but a Google script with a database id is taken from a link
+      var q, u, from1; if (!t || t.length > 2000) return null; try { q = new URLSearchParams(t); u = new URL(q.get("lists")); } catch (e) { return null; }
+      from1 = q.get("from") || ""; u = whole1({ baseUrl: u.href, dbId: u.searchParams.get("db") }); return u && { to: u, from: /^[\w\-\u00c0-\u017f]{1,20}$/.test(from1) ? from1 : "", same: !!conn && conn.baseUrl === u.baseUrl && conn.dbId === u.dbId };
+    }
+    function hold(t) { try { if (t) sessionStorage.setItem(INVITED, t); else sessionStorage.removeItem(INVITED); } catch (e) { /* fine */ } }
+    function asked1(t) { // the invitation that waits for an answer, if there is one
+      if (invited(t)) hold(t); else try { t = sessionStorage.getItem(INVITED); } catch (e) { t = ""; }
+      invitation = invited(t); if (!invitation || invitation.same) hold(""); return invitation && { from: invitation.from, same: invitation.same, other: !!conn };
+    }
+    function answer(yes) { // what is connected now stays until the new one has answered
+      var c = invitation && invitation.to; if (!yes || !c) { invitation = null; hold(""); return Promise.resolve(); }
+      return call(c).then(sound1).then(function (d) { conn = c; theirs = trying = false; other = reading = null; busy = ""; tried = false; wrote = { rev: 0, at: -1e9 }; store(KEY, conn); store(KEY + "_off", false); invitation = null; hold(""); take(d); }, function (e) { return e.message; });
+    }
     function forget() { conn = doc = null; bad = ""; reading = null; seen = {}; wanted = {}; tried = false; store(KEY, null); store(KEY + "_off", true); titles = {}; store("titles", titles); tell("doc"); }
 
     /* ----- talking to it. Apps Script answers no preflight, so nothing here may cause one: only GET, and POST with plain text ----- */
     function trouble(t, why) { var e = new Error(t); e.why = why; return e; }
     function call(c, body) {
-      var stop = new AbortController(), late = false, t = setTimeout(function () { late = true; stop.abort(); }, S.LISTS_WAIT || 30000), u = new URL(c.baseUrl), o = { method: body ? "POST" : "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop.signal };
+      var stop = new AbortController(), late = false, t = setTimeout(function () { late = true; stop.abort(); }, rules.wait), u = new URL(c.baseUrl), o = { method: body ? "POST" : "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop.signal };
       u.searchParams.set("db", c.dbId); if (body) { u.searchParams.set("op", "put"); if (c.token) u.searchParams.set("token", c.token); o.body = body; o.headers = { "Content-Type": "text/plain;charset=utf-8" }; }
       return fetch(u.href, o).then(function (r) { return r.text(); }).then(function (x) { clearTimeout(t); return x; }, function () {
-        clearTimeout(t); throw late ? trouble("The database is taking too long to answer.", "slow") : navigator.onLine === false ? trouble("You seem to be offline.", "gone") : trouble("The database can\u2019t be reached. Either the address is wrong or the connection is down.", "gone");
+        clearTimeout(t); throw late ? trouble("The database is taking too long to answer.", "slow") : navigator.onLine === false ? trouble("You seem to be offline.", "gone") : null;
+      }).catch(function (e) { // the browser doesn't say why it failed. Asked once more in a way that needs nobody's leave, it only tells whether anything is there
+        if (e) throw e; var stop2 = new AbortController(), t2 = setTimeout(function () { stop2.abort(); }, Math.min(8000, rules.wait)), u2 = new URL(c.baseUrl); u2.searchParams.set("db", c.dbId);
+        return fetch(u2.href, { mode: "no-cors", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: stop2.signal }).then(function () { clearTimeout(t2); return true; }, function () { clearTimeout(t2); return false; }).then(function (some) {
+          throw some ? trouble("Something answers at that address, but the browser may not read it. Either the address isn\u2019t quite right, or the script isn\u2019t shared with \u201CAnyone\u201D.", "blocked") : trouble("The database can\u2019t be reached. Either the address is wrong or the connection is down.", "gone");
+        });
       }).then(function (x) { var d; try { d = JSON.parse(x); } catch (e) { d = null; } if (!d || typeof d !== "object") throw trouble("That address answers with a web page, not with lists. Check that it is the database\u2019s own address.", "page"); return d; });
     }
     function said(e) { // the script's own words, never with an address in them
@@ -1762,18 +1811,19 @@ var LAMPLIGHT_SETTINGS = {
     /* The whole database is written at once, so: read the newest, make the one change in it, write. When somebody else was first, make the change again in theirs.
        change(playlists) answers nothing when it is done, or a reason not to write, which is handed back. */
     function write(change) {
-      var c = conn, n = 0, no; busy = "write"; tell("busy");
+      var c = conn, n = 0, no; if (!c) return Promise.reject(trouble("Your lists aren\u2019t connected any more.", "off")); busy = "write"; tell("busy");
+      function still() { if (conn !== c) throw trouble("Your lists were disconnected while this was being saved.", "off"); }
       function attempt(d) {
-        var next = JSON.parse(JSON.stringify(d)); no = change(next.playlists); if (no) { take(d); return no; }
+        var next = JSON.parse(JSON.stringify(d)); still(); no = change(next.playlists); if (no) { take(d); return no; }
         next.sync = next.sync && typeof next.sync === "object" ? next.sync : { rev: 0 };
         return call(c, JSON.stringify(next)).then(function (a) {
           if (a.error === "conflict") { if (++n > 3) throw trouble("Somebody else is changing the lists right now. Try again in a moment.", "busy"); return a.server && a.server.playlists ? attempt(a.server) : call(c).then(sound1).then(attempt); }
-          if (a.error) throw said(a.error);
-          next.sync.rev = +a.rev || rev(next) + 1; wrote = { rev: next.sync.rev, at: Date.now() }; take(next);
+          if (a.error) throw said(a.error); still();
+          next.sync.updatedAt = Date.now(); next.sync.rev = +a.rev || rev(next) + 1; wrote = { rev: next.sync.rev, at: Date.now() }; take(next);
           setTimeout(function () { if (conn === c) pull().catch(function () {}); }, 5000); return null;
         }, function (e) { // it may have arrived all the same: look before saying it didn't
-          if (e.why !== "slow" && e.why !== "gone") throw e;
-          return call(c).then(sound1).then(function (d) { if (change(JSON.parse(JSON.stringify(d)).playlists) === "done") { take(d); return null; } throw e; }, function () { throw e; });
+          if (e.why !== "slow" && e.why !== "gone" && e.why !== "blocked") throw e;
+          return call(c).then(sound1).then(function (d) { if (change(JSON.parse(JSON.stringify(d)).playlists) === "done") { still(); take(d); return null; } throw e; }, function () { throw e; });
         });
       }
       return call(c).then(sound1).then(attempt).then(function (r) { busy = ""; tell("busy"); return r; }, function (e) { busy = ""; tell("busy"); throw e; });
@@ -1788,9 +1838,9 @@ var LAMPLIGHT_SETTINGS = {
 
     /* ----- what is in it. The database has links only: titles and lengths come from CyTube ----- */
     function item(url) { // null when CyTube can't play such a link
-      if (has(seen, url)) return seen[url]; var m = null; try { var p = /^https?:\/\/(www\.)?cytu\.be\//i.test(url) ? null : parseMediaLink(url); /* what the userscript saves for a video without a link */ if (p && p.type && p.id) m = { url: url, type: p.type, id: String(p.id), key: p.type + ":" + p.id }; } catch (e) { m = null; } return seen[url] = m;
+      if (has(seen, url)) return seen[url]; var m = null; try { var p = /^https?:\/\/(www\.)?cytu\.be\//i.test(url) ? null : parseMediaLink(url); /* what the userscript saves for a video without a link */ if (p && p.type && p.id) m = { url: url, type: p.type, id: String(p.id), key: p.type + ":" + p.id }; } catch (e) { m = null; } if (++parsed > 20000) { seen = {}; parsed = 0; } return seen[url] = m;
     }
-    function index() { seen = {}; wanted = {}; Object.keys(doc.playlists).forEach(function (n) { links(doc.playlists[n]).forEach(function (u) { var m = item(u); if (m) wanted[m.key] = 1; }); }); Object.keys(queued()).forEach(function (k) { learn(queued.media[k]); }); }
+    var parsed = 0; function index() { wanted = {}; Object.keys(doc.playlists).forEach(function (n) { links(doc.playlists[n]).forEach(function (u) { var m = item(u); if (m) wanted[m.key] = 1; }); }); Object.keys(queued()).forEach(function (k) { learn(queued.media[k]); }); }
     function names() { return doc ? Object.keys(doc.playlists).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }); }) : []; }
     function items(name) { return doc && has(doc.playlists, name) ? links(doc.playlists[name]).map(function (u) { return item(u) || { url: u, key: "", type: "", id: "" }; }) : []; }
     function title(m) { var t = titles[m.key]; return t ? t[0] : ""; }
@@ -1808,7 +1858,7 @@ var LAMPLIGHT_SETTINGS = {
     function pace() { return spare > 0 ? 260 : (mod() ? 540 : 1060) + slow; }
     function allowed(next) { return hasPermission("playlistadd") && (!next || hasPermission("playlistnext")); }
     function add(name, all, o) { // o: next, temp, quiet. Answers with the job, which goes on by itself
-      var here = queued(), now1 = document.querySelector("#queue > .queue_active"), on = now1 && $(now1).data("media"), had = {}, j = { name: name, next: !!o.next, temp: !!o.temp, quiet: !!o.quiet, left: [], had: 0, done: 0, lost: [], uids: [], why: "", then: o.then, more: 0 };
+      var here = queued(), now1 = document.querySelector("#queue > .queue_active"), on = now1 && $(now1).data("media"), had = {}, j = { name: name, next: !!o.next, temp: !!o.temp, quiet: !!o.quiet, left: [], had: 0, done: 0, lost: [], uids: [], why: "", then: o.then, each: o.each, more: 0 };
       all.forEach(function (m) { if (!m.key) return j.lost.push([m, "CyTube can\u2019t play this link"]); if (has(had, m.key)) return j.had++; had[m.key] = 1; if (o.next ? on && on.type + ":" + on.id === m.key : has(here, m.key)) return j.had++; j.left.push(m); });
       if (o.next) { if (j.left.length > NEXT) j.more = j.left.splice(NEXT).length; j.left.reverse(); } // each one lands right after what is playing, so the last goes first
       j.total = j.left.length; if (o.first) jobs.unshift(j); else jobs.push(j); step(); return j;
@@ -1829,7 +1879,7 @@ var LAMPLIGHT_SETTINGS = {
     function pick1(f) { for (var i = 0; i < sent.length; i++) if (f(sent[i])) return sent.splice(i, 1)[0]; return null; }
     function landed(d) {
       learn(d.item.media); if (!sent.length || !same(d.item.queueby, CLIENT.name)) return; var m = d.item.media, x = pick1(function (s) { return s.m.id === String(m.id) && s.m.type === m.type; }) || pick1(function (s) { return s.m.type === m.type && s.m.type !== "yt"; }); // some sites answer with another spelling of the id
-      if (x) { slow = Math.max(0, slow - 10); x.job.done++; x.job.uids.push(d.item.uid); step(); }
+      if (x) { slow = Math.max(0, slow - 10); x.job.done++; x.job.uids.push(d.item.uid); if (x.job.each) x.job.each(x.m, d.item); step(); }
     }
     function refused(d) { // true: it was one of ours, and is dealt with here
       var x = pick1(function (s) { return d.id != null ? s.m.id === String(d.id) : s.m.url === d.link; }), t = String(d.msg || ""); if (!x) return false; var j = x.job;
@@ -1849,9 +1899,9 @@ var LAMPLIGHT_SETTINGS = {
       Callbacks.queueFail = function (d) { if (!refused(d || {})) fail.apply(this, arguments); };
       after("queue", landed); after("disconnect", lostLine); after("connect", backAgain); tell("doc");
     }
-    return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, pull: pull, fresh: fresh, save: save, rename: rename, remove: remove, names: names, items: items, item: item, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
+    return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, adopt: adopt1, invite: invite, invited: asked1, answer: answer, rules: rules, pull: pull, fresh: fresh, save: save, rename: rename, remove: remove, names: names, items: items, item: item, owns: function (k) { return has(wanted, k); }, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
       sig: function (n) { return doc && has(doc.playlists, n) ? sig(doc.playlists[n]) : ""; }, key: function (k) { if (conn) { conn = { baseUrl: conn.baseUrl, dbId: conn.dbId, token: k.trim() }; store(KEY, conn); } },
-      is: function () { return { connected: !!conn, trying: trying, theirs: theirs, ready: !!doc, busy: busy, bad: bad, adding: jobs.length > 0 }; } };
+      is: function () { return { connected: !!conn, trying: trying, theirs: theirs, other: !!other && !conn, ready: !!doc, busy: busy, bad: bad, adding: jobs.length > 0 }; } };
   })();
 
   var frame = (function () {
@@ -2006,11 +2056,12 @@ var LAMPLIGHT_SETTINGS = {
     function menu(p, b) {
       if (b && !pop.hidden && from === b && page !== "") return shut();
       if (from && b && b !== from) from.setAttribute("aria-expanded", "false"); from = b || from; if (from) from.setAttribute("aria-expanded", "true");
-      pop.textContent = ""; pop.hidden = false; page = p; live = []; mix = null; pop.setAttribute("data-page", typeof p === "function" ? "own" : p); pop.scrollTop = 0;
+      pop.textContent = ""; pop.hidden = false; page = p; live = []; mix = null; pop.setAttribute("data-page", typeof p === "function" ? "own" : p); pop.scrollTop = 0; pop.style.top = "";
       function line() { pop.append(el("hr")); }
       function head(t) { pop.append(el("h3", "", t)); }
       function title(t) { pop.append(add(button("ll-row ll-back", "", function () { menu("main"); }), ic("back"), el("strong", "", t))); }
       if (typeof p === "function") p(line, head); else if (p === "main") mainMenu(line, head); else if (p === "list") { title("Up Next"); listMenu(line); } else if (p === "look") lookMenu(head); else { title(account()); siteMenu(line); }
+      if (b && b.closest(".ll-saved")) { var r1 = b.getBoundingClientRect(), p1 = pop.getBoundingClientRect(); pop.style.top = Math.max(p1.top, Math.min(r1.bottom + 4, window.innerHeight - p1.height - 8)) + "px"; } // by its row, and all of it in sight
       var f = one("button:not([disabled])", pop); if (f && keys) f.focus({ preventScroll: true });
     }
     pop.addEventListener("keydown", function (e) { if (!/^Arrow(Up|Down)$/.test(e.key) || e.target.tagName === "INPUT") return; e.preventDefault(); var all = [].slice.call(pop.querySelectorAll("button:not([disabled])")), i = all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1); all[(i + all.length) % all.length].focus(); });
@@ -2121,9 +2172,9 @@ var LAMPLIGHT_SETTINGS = {
       // a question or a small form, at the top of the tab, until it is answered
       function card1(head, text, o) {
         var c = el("form", "ll-ask"), say = el("p", "ll-bad"), go = o.go && el("button", "ll-pill ll-main" + (o.danger ? " ll-risk" : ""), o.go); if (go) go.type = "submit"; say.setAttribute("role", "alert");
-        add(c, el("strong", "", head), text ? el("p", "", text) : null); (o.fields || []).forEach(function (f) { c.append(f); }); add(c, say, add(el("div", "ll-where"), go, button("ll-pill", o.no || "Cancel", function () { close1(); })));
+        add(c, el("strong", "", head), text ? el("p", "", text) : null); (o.fields || []).forEach(function (f) { c.append(f); }); add(c, say, add(el("div", "ll-where"), go, button("ll-pill", o.no || "Cancel", function () { if (o.left) o.left(); close1(); })));
         c.addEventListener("submit", function (e) { e.preventDefault(); if (go.disabled) return; say.textContent = ""; var p = o.run(function (t) { say.textContent = t; }); if (!p || !p.then) return close1(); go.disabled = true; go.textContent = "One moment\u2026"; p.then(function (r) { if (said1 !== c) return; if (typeof r === "string") { go.disabled = false; go.textContent = o.go; say.textContent = r; } else if (r !== c) close1(); }); });
-        close1(true); said1 = c; box.prepend(c); box.scrollTop = 0; var f = c.querySelector("input") || (o.danger ? c.querySelector("button[type=button]") : go); if (f) f.focus({ preventScroll: true }); return c;
+        close1(true); said1 = c; box.prepend(c); box.scrollTop = 0; var f = c.querySelector("input:not([readonly])") || (o.danger || o.wary ? c.querySelector("button[type=button]") : go); if (f) f.focus({ preventScroll: true }); return c;
       }
       function close1(keep) { if (said1) said1.remove(); said1 = null; if (dirty && !keep) draw(); }
       // a change that goes to the database: words for what can go wrong, and the key when it asks for one
@@ -2138,15 +2189,15 @@ var LAMPLIGHT_SETTINGS = {
       }
       function left(no) { return no ? " " + videos(no) + " can\u2019t be saved, because " + (no === 1 ? "it has" : "they have") + " no link." : ""; }
       function put(name, was, text) { // save under this name; asks before it replaces anything
-        var q = mine1(); if (!q.urls.length) return Promise.resolve("There is nothing in Up Next to save.");
+        var q = mine1(); if (!q.urls.length) return Promise.resolve("There is nothing in the queue to save.");
         return change(function () { return lists.save(name, q.urls, was || ""); }, function (r) {
           if (!r) { toast("Saved \u201C" + name + "\u201D, " + videos(q.urls.length)); openL = name; dirty = true; return; }
-          return card1("Replace \u201C" + name + "\u201D?", (r.changed ? "Somebody changed it a moment ago. " : "") + "It has " + videos(r.there) + ". They go, and the " + n1(q.urls.length) + " from Up Next take their place.", { go: "Replace", danger: 1, run: function () { return put(name, r.sig); } });
+          return card1("Replace \u201C" + name + "\u201D?", (r.changed ? "Somebody changed it a moment ago. " : "") + "It has " + videos(r.there) + ". They go, and the " + n1(q.urls.length) + " in the current queue take their place.", { go: "Replace", danger: 1, run: function () { return put(name, r.sig); } });
         });
       }
       function saveAs() {
-        var q = mine1(), f = field("Name", { max: 80, hint: "Friday, 2 January" }); if (!q.urls.length) return toast("There is nothing in Up Next to save.");
-        card1("Save Up Next as a list", videos(q.urls.length) + "." + left(q.no), { go: "Save", fields: [f], run: function () { var n = f.box.value.trim(); return !n || n === "__proto__" ? Promise.resolve("Give it a name.") : put(n); } });
+        var q = mine1(), f = field("Name", { max: 80, hint: "Friday, 2 January" }); if (!q.urls.length) return toast("There is nothing in the queue to save.");
+        card1("Save the current queue as a list", videos(q.urls.length) + "." + left(q.no), { go: "Save", fields: [f], run: function () { var n = f.box.value.trim(); return !n || n === "__proto__" ? Promise.resolve("Give it a name.") : put(n); } });
       }
       function rename() {
         var a = openL, f = field("Name", { max: 80, is: a }); card1("Rename this list", "", { go: "Rename", fields: [f], run: function () {
@@ -2170,7 +2221,7 @@ var LAMPLIGHT_SETTINGS = {
         if (j.quiet) return; var t = [];
         if (j.one) return toast(j.done ? "Added " + j.one : j.had ? "Already in Up Next" : j.lost.length ? "Couldn\u2019t add it: " + j.lost[0][1] : j.why);
         t.push(j.why || "", j.done ? "Added " + videos(j.done) + " from " + j.name + "." : j.why ? "" : j.had && !j.lost.length ? "All of them are in Up Next already." : "Nothing was added.");
-        if (j.done && j.had) t.push(n1(j.had) + (j.had === 1 ? " was" : " were") + " there already."); if (j.more) t.push("That is the most Play Next takes at once.");
+        if (j.done && j.had) t.push(n1(j.had) + (j.had === 1 ? " was" : " were") + " there already."); if (j.more) t.push("That is the most Play next takes at once.");
         if (j.lost.length) t.push(n1(j.lost.length) + " couldn\u2019t be added" + (j.lost.length > 1 ? ", the first because: " : ": ") + j.lost[0][1].replace(/\.$/, "") + "."); toast(t.filter(Boolean).join(" "));
       }
 
@@ -2203,17 +2254,17 @@ var LAMPLIGHT_SETTINGS = {
         lists.names().filter(function (n) { return !w || fits(n); }).forEach(function (n) {
           var all = lists.items(n), a = el("span", "ll-stack"), l = length(all, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; });
           all.filter(function (m) { return ground.preview(m); }).slice(0, 3).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
-          var r = add(el("div", "ll-saved"), a, add(b, el("strong", "", n), el("small", "", videos(all.length) + (l ? " \u00B7 " + l : "")))), nx = lists.allowed(true); if (lists.allowed() && all.length) r.append(button("ll-pill", "3 random", function () { put1(n, mix1(all.filter(function (m) { return !has(lists.queued(), m.key); })).slice(0, 3), nx); }, "Add 3 random ones from " + n + (nx ? " to play next" : " to the end")));
+          var r = add(el("div", "ll-saved"), a, add(b, el("strong", "", n), el("small", "", videos(all.length) + (l ? " \u00B7 " + l : "")))), go1; if (lists.allowed() && all.length) { go1 = button("ll-pill", "Add\u2026", function () { menu(function (line, head) { addPage(n, all, line, head); }, go1); }, "Add videos from " + n); go1.setAttribute("aria-haspopup", "menu"); r.append(go1); }
           part.append(r);
         });
         if (w) { // and the videos in all of them
           var hits = [], got = {}; lists.names().forEach(function (n) { lists.items(n).forEach(function (m) { if (m.key && !got[m.key] && lists.title(m) && fits(lists.title(m))) { got[m.key] = 1; hits.push([m, n]); } }); });
           if (hits.length) further = grow(part, hits, function (x) { return entry(x[0], x[1]); }); else if (!part.firstChild) part.append(el("p", "ll-hint", "Nothing in your lists for \u201C" + w + "\u201D."));
-        } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Save Up Next as the first one."));
+        } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Save the current queue as the first one."));
       }
       function connectForm() {
         var a = field("Address", { hide: true, hint: "https://script.google.com/macros/\u2026" }), d = field("Database id", { hide: true }), k = field("Key, if it has one", { hide: true }), f = el("form", "ll-join"), say = el("p", "ll-bad"), go = el("button", "ll-pill ll-main", "Connect"); go.type = "submit"; say.setAttribute("role", "alert");
-        add(f, el("strong", "", "Connect your lists"), el("p", "", "Paste the address of your saved-playlists database, once. It stays in this browser and is used for nothing but reaching that database. Nobody else in the room sees it."), a, d, k, say, go);
+        add(f, el("strong", "", "Connect your lists"), el("p", "", "Paste the address of your saved-playlists database, once. It stays in this browser and is used for nothing but reaching that database. Nobody else in the room sees it."), a, d, k, say, go); if (lists.is().other) add(f, el("p", "", "This browser has saved lists connected in another channel. They may not be this room\u2019s."), button("ll-pill", "Use them here", function () { say.textContent = lists.adopt(); }));
         f.addEventListener("submit", function (e) { e.preventDefault(); say.textContent = lists.connect(a.box.value, d.box.value, k.box.value); });
         f.sync1 = function () { var s = lists.is(); go.disabled = s.busy === "read"; go.textContent = go.disabled ? "Connecting\u2026" : "Connect"; if (s.bad) say.textContent = s.bad; }; f.sync1(); return f;
       }
@@ -2230,7 +2281,7 @@ var LAMPLIGHT_SETTINGS = {
         if (s.bad) box.append(el("p", "ll-hint", "These are from earlier. " + s.bad));
         if (name) { if (lists.allowed()) box.append(adding(name, all)); else box.append(el("p", "ll-hint", "You can look, but only people allowed to add videos can use these here.")); box.append(finder("Search in this list")); }
         part = el("div", "ll-part"); box.append(part); body1(); box.scrollTop = y;
-        if (!name) add(box, add(el("div", "ll-where ll-pad"), button("ll-pill", "Save Up Next as a list\u2026", saveAs)));
+        if (!name) add(box, add(el("div", "ll-where ll-pad"), button("ll-pill", "Save the current queue as a list\u2026", saveAs)));
       }
       function adding(name, all) {
         var c = el("div", "ll-put"), g = el("div", "ll-seg"), n = el("input", "form-control"), nx = lists.allowed(true), full = button("ll-pill ll-main", "", function () { put1(name, all, where1 === "next"); }), sh = button("ll-pill", "Shuffled", function () { put1(name, mix1(all), where1 === "next"); }), rnd = button("ll-pill", "Random", function () { some = Math.max(1, Math.min(500, parseInt(n.value, 10) || 1)); n.value = some; var free = lists.queued(); put1(name, mix1(all.filter(function (m) { return !has(free, m.key); })).slice(0, some), where1 === "next"); });
@@ -2239,12 +2290,31 @@ var LAMPLIGHT_SETTINGS = {
         [["end", "Add to end"], ["next", "Play next"]].forEach(function (x) { if (x[0] === "next" && !nx) return; var b = button("", x[1], function () { where1 = x[0]; mark(); }); b.setAttribute("role", "radio"); b.dataset.is = x[0]; g.append(b); });
         add(c, nx ? g : null, add(el("div", "ll-where"), full, sh, add(el("span", "ll-some"), n, rnd))); mark(); return c;
       }
-      function allPage(line) { pop.append(row("Save Up Next as a List\u2026", function () { shut(); saveAs(); })); pop.append(row("Read the Lists Again", function () { shut(); lists.pull().catch(function () {}); })); line(); pop.append(row("Disconnect\u2026", function () { shut(); leave(); })); }
+      function addPage(name, all, line, head) { // everything a list can do from the front
+        var good = all.filter(function (m) { return m.key; }).length, cutoff = good > lists.most; head(name);
+        function go(t, mixed, next) { return row(t, function () { shut(); put1(name, mixed ? mix1(all) : all, next); }, next && cutoff ? { small: mixed ? "Any " + lists.most + " of the " + n1(good) : "The first " + lists.most + " of " + n1(good) } : null); }
+        if (lists.allowed(true)) { add(pop, go("Play next", false, true), go("Play next, shuffled", true, true)); line(); }
+        add(pop, go("Add to end", false, false), go("Add to end, shuffled", true, false)); line();
+        pop.append(row(lists.allowed(true) ? "3 random ones, next" : "3 random ones, to the end", function () { shut(); var free = lists.queued(); put1(name, mix1(all.filter(function (m) { return !has(free, m.key); })).slice(0, 3), lists.allowed(true)); }));
+      }
+      function copyLink() {
+        var t = lists.invite(); if (!t) return; function done() { toast("Invite link copied. Send it only to people who may see your lists, and not in this chat."); }
+        function old() { var a = el("textarea"), ok = false; a.value = t; a.style.cssText = "position:fixed;opacity:0;pointer-events:none"; body.append(a); a.select(); try { ok = document.execCommand("copy"); } catch (e) { /* no */ } a.remove(); if (ok) done(); else toast("The browser didn\u2019t let this page copy. Try once more."); }
+        try { navigator.clipboard.writeText(t).then(done, old); } catch (e) { old(); }
+      }
+      function invited(t) { // somebody opened an invite link: nothing is connected before they say so
+        var v = lists.invited(t), who = v && v.from ? v.from : "", a; if (!v) return; if (v.same) return toast("You are connected to these lists already.");
+        open(true); show("lists"); box.textContent = ""; last1 = ""; a = field("Address", { hide: true, is: "from the link" }); a.box.readOnly = true;
+        card1((v.other ? "Switch to " : "Connect to ") + (who ? "the lists " + who + " shared?" : "the shared lists?"), v.other ? "This browser is connected to other lists. These would take their place here. Nothing is deleted, but to go back you need the old address or an invite link to it." : "The address came with the link you opened. It stays in this browser and is used for nothing but reaching that database.",
+          { go: v.other ? "Switch" : "Connect", no: v.other ? "Keep mine" : "Not now", wary: v.other, fields: v.other ? [] : [a], left: function () { lists.answer(false); }, run: function () { return lists.answer(true).then(function (e) { if (e) return e; openL = ""; words = ""; toast("Connected to " + (who ? who + "\u2019s lists." : "the lists.")); }); } }); dirty = true;
+      }
+      window.addEventListener("hashchange", function () { var t = linked(); if (t) invited(t); }); // the link opened in a tab that is in the room already
+      function allPage(line) { pop.append(row("Save the current queue as a list\u2026", function () { shut(); saveAs(); })); pop.append(row("Reload the lists", function () { shut(); lists.pull().catch(function () {}); })); line(); pop.append(row("Copy invite link", function () { shut(); copyLink(); }, { small: "Connects a friend to these lists. Anyone with this link can read them, and change them if the database has no key." })); line(); pop.append(row("Disconnect\u2026", function () { shut(); leave(); })); }
       function listPage(line) {
-        var name = openL; add(pop, row("Rename\u2026", function () { shut(); rename(); }), row("Replace with Up Next\u2026", function () { shut(); var was = lists.sig(name), q = mine1(); if (!q.urls.length) return toast("There is nothing in Up Next to save."); card1("Replace \u201C" + name + "\u201D?", "It has " + videos(lists.items(name).length) + ". They go, and the " + n1(q.urls.length) + " from Up Next take their place." + left(q.no), { go: "Replace", danger: 1, run: function () { return put(name, was); } }); }));
+        var name = openL; add(pop, row("Rename\u2026", function () { shut(); rename(); }), row("Replace with the current queue\u2026", function () { shut(); var was = lists.sig(name), q = mine1(); if (!q.urls.length) return toast("There is nothing in the queue to save."); card1("Replace \u201C" + name + "\u201D?", "It has " + videos(lists.items(name).length) + ". They go, and the " + n1(q.urls.length) + " in the current queue take their place." + left(q.no), { go: "Replace", danger: 1, run: function () { return put(name, was); } }); }));
         line(); pop.append(row("Delete\u2026", function () { shut(); removing(name); }, { danger: 1 }));
       }
-      box.addEventListener("scroll", function () { if (further) further(box); }, { passive: true });
+      box.addEventListener("scroll", function () { if (further) further(box); if (from && from.closest(".ll-saved")) shut(); }, { passive: true });
       function marks() { if (panel.tab !== "lists" || !rows.length) return; here = lists.queued(); rows.forEach(function (f) { f(); }); }
       var soon; lists.on(function (what) {
         if (what === "job") return strip(); if (what && what.lost) return result(what);
@@ -2254,7 +2324,7 @@ var LAMPLIGHT_SETTINGS = {
       // while videos go in, one line says so on every tab, with a way to stop
       var feedT = el("span"), feedB = el("i"), feedX = button("ll-pill", "Stop", function () { lists.cancel(); }); add(feed, feedB, feedT, feedX); feed.setAttribute("role", "status");
       function strip() { var p = lists.progress(); feed.hidden = !p || p.quiet || p.of < 2; if (feed.hidden) return; feedT.textContent = p.off ? "Waiting for CyTube to come back\u2026" : "Adding " + p.name + ": " + n1(p.at) + " of " + n1(p.of) + (p.secs > 5 ? " \u00B7 " + long(p.secs < 60 ? Math.ceil(p.secs / 5) * 5 : p.secs) + " left" : ""); feedB.style.width = 100 * p.at / p.of + "%"; }
-      return { box: box, marks: marks, title: function () { return openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (!s.ready) return ""; if (openL) { var all = lists.items(openL), l = length(all); return videos(all.length) + (l ? " \u00B7 " + l : ""); } return count(lists.names().length, "list"); },
+      return { box: box, marks: marks, invited: invited, title: function () { return openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (!s.ready) return ""; if (openL) { var all = lists.items(openL), l = length(all); return videos(all.length) + (l ? " \u00B7 " + l : ""); } return count(lists.names().length, "list"); },
         shown: function () { lists.fresh(); if (lists.is().ready) lists.library(); draw(); } };
     })();
 
@@ -2288,7 +2358,323 @@ var LAMPLIGHT_SETTINGS = {
       watch(id("pollwrap"), heading, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
       watch(id("queuefail"), function (r) { r.forEach(function (x) { [].forEach.call(x.addedNodes, function (n) { var a = n.nodeType === 1 && (n.matches(".alert") ? n : one(".alert", n)); if (a) { var c = $(a).clone(); c.find("button, strong, .label").remove(); c.find("a").before(" "); toast(c.text().replace(/\s+/g, " ").trim()); $(n).remove(); } }); }); }, { childList: true, subtree: true }); // "couldn't add that". Taken away, or CyTube would only count the next one
     }
-    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, sync: sync, mirror: mirror, unread: unread, open: open, show: show, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
+    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, sync: sync, mirror: mirror, unread: unread, open: open, show: show, invited: function (t) { saved.invited(t); }, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
+  })();
+
+  /* ===== the station: the room as a TV channel =====
+     One browser is the station: a moderator's page that keeps videos from the saved lists in Up Next, about three hours ahead, right after what is playing.
+     The room knows it from chat lines, as with the wheel, and chat's order decides: the first Start counts, and the first "took over". When the station's page goes,
+     another moderator's page carries on by itself: from the same lists if they are connected there, or else from the running order the station has been sharing.
+     That goes as private messages from the station's own page to moderators' pages: links and the names of lists, never the database's address.
+     Everything here counts only from somebody who may run the station by CyTube's own ranks. What a member says or sends changes nothing. */
+  var station = (function () {
+    var K = frame.kit, KEY = "station_" + (CHANNEL.name || ""), MANY = { 1: ["1 ad", 1, 1], 2: ["2 or 3", 2, 3], 3: ["4 to 6", 4, 6] }, NEVER = /^(yp|li|tw|rt|hl|cu|cm)$/; // whole playlists, and what never ends
+    var rules = { ahead: 3 * 3600, most: 100, grace: 20000, step: 1500, sure: 2500, share: 180000, ask: 6000, gap: 900000 }, air = null, me = null, shared = null, rest = null, catching = null, halted = null, ended = false, down = false, rejoin = false, dead = false, claiming = "", beat = Date.now(), bye = "", note1 = "", more = false, told = {}, began = false, box = el("section", "ll-station"), strip = el("div", "ll-feed ll-onair");
+    var own = $.extend({ shows: null, ads: null, every: 1, many: 2, order: "mixed", hours: 0, pos: {}, used: {} }, load(KEY, null));
+    (function () { // whatever is in this browser's storage, these come out in the shape the rest expects
+      function set1(x) { return !!x && typeof x === "object" && !Array.isArray(x); } ["shows", "ads"].forEach(function (k) { own[k] = Array.isArray(own[k]) ? own[k].filter(function (n) { return typeof n === "string"; }) : null; }); if (own.shows && !own.ads) own.ads = [];
+      if (!has(MANY, own.every)) own.every = 1; if (!has(MANY, own.many)) own.many = 2; if (own.order !== "order") own.order = "mixed"; if ([0, 3, 6].indexOf(own.hours) < 0) own.hours = 0;
+      if (!set1(own.pos)) own.pos = {}; if (!set1(own.used)) own.used = {}; Object.keys(own.pos).forEach(function (n) { if (!(own.pos[n] >= 0)) delete own.pos[n]; }); Object.keys(own.used).forEach(function (n) { if (!set1(own.used[n])) delete own.used[n]; });
+    })();
+    function keepOwn() { store(KEY, own); }
+    function able1() { return may("WHO_CAN_RUN_THE_STATION") && hasPermission("playlistadd"); }
+    function ranked(n) { return rankOf(n) >= need("WHO_CAN_RUN_THE_STATION"); }
+    function send1(t) { say(enc(cut(TV + " " + t, room() - 8) + " #" + PAGE)); }
+
+    /* ----- Up Next, from CyTube's messages and never from the rows on the page: those come later, and are away for a moment while they move ----- */
+    var line = [], cur = 0;
+    function entry1(x) { var m = x.media || {}; return { uid: x.uid, key: m.type + ":" + m.id, by: String(x.queueby || ""), temp: !!x.temp, secs: +m.seconds || 0, title: String(m.title || "") }; }
+    function at(uid) { for (var i = 0; i < line.length; i++) if (line[i].uid === uid) return i; return -1; }
+    function put(x, after1) { var i = after1 === "prepend" ? 0 : at(after1) + 1; line.splice(i || after1 === "prepend" ? i : line.length, 0, x); }
+    function there() { var o = {}; line.forEach(function (q) { o[q.key] = 1; }); return o; }
+    // which of these are still the station's: there, the same video, and still to be played once (somebody may have chosen to keep it)
+    function still1(list) { var o = {}; line.forEach(function (q, i) { o[q.uid] = i; }); return list.filter(function (x) { var i = o[x.uid], q = line[i]; x.i = i; return !!q && q.key === x.key && q.temp; }); }
+    function ahead(list) { var c = at(cur), a = { n: 0, secs: 0, shows: 0, last: 0, first: "" }, best = -1, near = 1e9; list.forEach(function (x) { if (x.i <= c) return; a.n++; a.secs += line[x.i].secs || 600; if (x.show) a.shows++; if (x.i > best) { best = x.i; a.last = x.uid; } if (x.i < near) { near = x.i; a.first = line[x.i].title; } }); return a; }
+
+    /* ----- what the room hears. The caller has checked the rank -----
+       Each line ends in the mark of the page that said it (" #k3x9"). A line under the same name but with another mark is another page of that person's, and
+       only one page can be the station. Lines from before this page was here (old) say what was so then, not what is so now: until the room has answered
+       (see "catching up" below), nobody takes over or goes on because of them. Only a plain Stop counts without a mark, so it can be typed by hand. */
+    function here(n) { var all = people(); return !all.some(function (x) { return same(x, CLIENT.name); }) && !!CLIENT.name || all.some(function (x) { return same(x, n); }); } // while the user list isn't in, nobody is thought gone
+    function lives() { return !!air && !air.gone && here(air.by) && ranked(air.by); }
+    function runs() { return !!me && me.sure; }
+    function theirs1(user, page) { return !!air && same(air.by, user) && air.page === page; }
+    function holds() { return !!me && theirs1(CLIENT.name, PAGE); } // the room has heard that it's this page
+    function keeps() { return holds() && ranked(CLIENT.name); } // and it still may be
+    function before1(user, page) { return low(user) + "#" + page < low(air.by) + "#" + air.page; } // two that both run: everybody lets the same one stay
+    function lineOf(act) { return [waiting].concat(out).some(function (w) { var x = w && parse(w.msg); return !!x && x.kind === "air" && (!act || x.act === act); }); }
+    function hear(user, m, time, old, hush) {
+      if (!m.page && !(m.act === "stop" && !m.out)) return false;
+      var mine = same(user, CLIENT.name) && m.page === PAGE, other = !!air && !theirs1(user, m.page), t1 = time || 0, first; old = old || rejoin;
+      function tell(t) { if (!hush) note(user, { kind: "text", text: t }); }
+      function now1(what1, until) { air = { by: user, page: m.page, what: what1, since: t1 || Date.now(), born: t1, short: false, gone: 0, until: until || 0, old: !!old, fed: old ? t1 ? Date.now() - Math.max(0, clock() - t1) : 0 : Date.now() }; ended = false; halted = null; }
+      if (m.act === "start" || m.act === "back" || m.act === "on") {
+        first = m.act === "on" && !!air && (t1 - air.born < 10000 || before1(user, m.page));
+        if (!old && (me ? !mine && keeps() && !(m.act === "on" && (!me.sure || before1(user, m.page))) : other && lives() && !air.old && !same(air.by, user) && !first)) { // the first one has it
+          if (runs()) object(); tell(" pressed Start, but " + air.by + "\u2019s station is on already"); paint(); return true;
+        }
+        if (me && !mine && !old) lose(same(user, CLIENT.name) ? "Another page of yours runs the station." : user + " runs the station.");
+        if (m.act === "start" || !air || !same(air.by, user)) shared = null;
+        now1(m.what, me && mine ? me.until : air && same(air.by, user) ? air.until : 0); tell((m.act === "start" ? " started the station: " : m.act === "back" ? " carries on with the station: " : " is running the station: ") + m.what);
+        if (mine && !old) { if (me && !me.sure && !me.closing) settle2(); else if (!me && !lineOf("stop")) send1("stopped the station"); } // it came through after this page had given up on it
+      } else if (m.act === "take") {
+        if (me && !mine && !old && keeps() && !me.short) { if (me.sure) object(); return true; }
+        if (air && !(other && same(air.by, m.from) && (!lives() || air.short || air.old))) { if (mine) claiming = ""; return true; } // somebody else was quicker
+        if (me && !mine && !old) lose(user + " runs the station now."); now1(air ? air.what : "", air ? air.until : 0); tell(" took over the station from " + m.from);
+        if (mine && !old && !me) { if (claiming) become(m.from); else if (!lineOf("stop")) send1("stopped the station"); } if (mine) claiming = "";
+      } else if (m.act === "short") { if (!air || other) return true; air.short = true; tell(" has no more videos for the station"); }
+      else { // stop
+        if (m.out && other) return true; tell(m.out ? "\u2019s station has played everything it had" : " stopped the station"); halted = { by: user, out: !!m.out, at: t1 ? Date.now() - Math.max(0, clock() - t1) : Date.now() }; ended = false; claiming = "";
+        if (old) { air = shared = null; paint(); return true; }
+        forget(); if (!air && !me) { paint(); return true; }
+        var left = air && !lives() && shared ? still1(theirs(air.by)) : null; air = shared = null; note1 = same(user, CLIENT.name) ? bye : m.out ? "" : user + " stopped the station."; bye = ""; if (me) close(); else if (mine && left) sweep(left);
+      }
+      claimed = 0; paint(); return true;
+    }
+    var spoke = -1e9, speak; function object() { // at most once in 8 seconds, but never not at all: the last line in chat has to be the true one
+      clearTimeout(speak); var wait1 = spoke + 8000 - performance.now(); if (wait1 > 0) { speak = setTimeout(function () { if (runs() && holds()) object(); }, wait1); return; } spoke = performance.now(); send1("is running the station: " + what(me.cfg));
+    }
+    function lose(why, keep1) { if (!me) return; var m = me; clearTimeout(m.timer); me = null; if (m.job) lists.drop(m.job); if (m.sure && !keep1) forget(); note1 = why; } // what is queued stays: the next station has it
+    function what(c) { return c.shows.map(function (n) { return cut(n, 40); }).join(SEP) + (c.ads.length ? ", with ads from " + c.ads.map(function (n) { return cut(n, 40); }).join(SEP) : ""); }
+
+    /* ----- being the station ----- */
+    function asIs() { // all a page needs to go on with. due: in how many seconds it can come on at the earliest
+      var due = {}, s = 0; for (var i = at(cur) + 1; i < line.length; i++) { due[line[i].uid] = s; s += line[i].secs || 0; }
+      return { by: CLIENT.name, page: PAGE, at: Date.now(), items: me.items.map(function (x) { return { uid: x.uid, key: x.key, show: x.show, due: due[x.uid] || 0 }; }), plan: coming1().map(packed), cfg: me.cfg, until: me.until, shown: me.shown };
+    }
+    function keepOn() { if (!runs()) return; me.kept = Date.now(); store(KEY + "_on", asIs()); try { sessionStorage.setItem("lamplight_" + KEY + "_tab", "1"); } catch (e) { /* fine */ } }
+    function forget() { store(KEY + "_on", null); try { sessionStorage.removeItem("lamplight_" + KEY + "_tab"); } catch (e) { /* fine */ } }
+    function fresh(cfg) { return { sure: false, cfg: cfg, items: [], plan: [], waiting: {}, shown: 0, fails: 0, wait: 0, until: 0, sharedAt: -1e9, job: null, short: false, moving: {}, kept: 0, full: false }; }
+    function start() {
+      var all = lists.names(), has1 = function (n) { return all.indexOf(n) >= 0; }; own.shows = (own.shows || []).filter(has1); own.ads = (own.ads || []).filter(has1); note1 = "";
+      if (!able1() || me) return; if (down) { note1 = "This page isn\u2019t connected to the room right now."; return paint(); } if (!own.shows.length) { note1 = "Pick at least one list of shows."; return paint(); } if (lives() && !air.old) return paint();
+      keepOwn(); rest = null; dead = false; me = fresh({ shows: own.shows.slice(), ads: own.ads.slice(), every: own.every, many: own.many, order: own.order }); me.until = own.hours ? Date.now() + own.hours * 36e5 : 0; send1("started the station: " + what(me.cfg)); paint();
+    }
+    function settle2() { // the room has heard me: long enough for a station I didn't know of to say so
+      var m = me; clearTimeout(m.timer); m.timer = setTimeout(function () { if (me !== m || m.closing || !holds()) return; m.sure = true; keepOn(); paint(); tick(); }, rules.sure);
+    }
+    function stop(why) {
+      bye = typeof why === "string" ? why : ""; if (rest) { rest.quit = true; return paint(); } // said as soon as the room can hear it
+      if (me && !me.sure) { me.closing = true; clearTimeout(me.timer); } send1("stopped the station"); paint();
+    }
+    function unsent(all) { // chat wouldn't have these
+      var t = all.map(function (w) { return w && parse(w.msg); }).filter(function (x) { return !!x && x.kind === "air"; }); if (!t.length) return; claiming = "";
+      if (me && me.closing && holds()) { me.closing = false; note1 = "Chat didn\u2019t take the stop. Try again."; if (!me.sure) settle2(); } else if (me && !me.sure) lose(me.closing ? "" : "Chat didn\u2019t take the start. Try again."); else if (t.some(function (x) { return x.act === "stop"; })) note1 = "Chat didn\u2019t take the stop. Try again."; paint();
+    }
+    function become(from1) { // the room heard me take over
+      var s = shared, here1 = there(), items = still1(theirs(from1)); rest = null; me = fresh(s ? s.cfg : heardCfg()); me.sure = true; me.until = air.until || 0; me.shown = s ? s.shown : 0; me.items = items;
+      if (s) me.plan = s.plan.filter(function (p) { return !here1[p.m.key]; }); note1 = ""; keepOn(); paint(); setTimeout(tick, 50);
+    }
+    function theirs(by) { // what the station that is gone has in Up Next: what it told me, and what it added after that from the running order it told me
+      var s = shared, got = {}, keys = {}, all = s ? s.items.slice() : [], i = at(cur), q; all.forEach(function (x) { got[x.uid] = 1; });
+      if (s) { s.plan.forEach(function (p) { keys[p.m.key] = p.show ? 2 : 1; }); line.forEach(function (x) { if (!got[x.uid] && x.temp && same(x.by, by) && keys[x.key]) all.push({ uid: x.uid, key: x.key, show: keys[x.key] === 2 }); });
+        // and what it added after its last word to me: newer than all of that, right behind it, and from the lists
+        var top = 0, run = false; got = {}; all.forEach(function (x) { got[x.uid] = 1; top = Math.max(top, x.uid); });
+        if (top) line.slice(Math.max(0, i)).forEach(function (x) { if (got[x.uid]) run = true; else if (run = run && x.temp && x.uid > top && same(x.by, by) && lists.owns(x.key)) all.push({ uid: x.uid, key: x.key, show: s.cfg.shows.some(function (n) { return lists.items(n).some(function (m) { return !!m && m.key === x.key; }); }) }); }); return all; }
+      for (i = Math.max(0, i); i < line.length; i++) { q = line[i]; if (q.temp && same(q.by, by) && lists.owns(q.key)) all.push({ uid: q.uid, key: q.key, show: true }); else if (q.uid !== cur) break; } return all; // it told me nothing: the unbroken run from what is playing
+    }
+    function heardCfg() { // all I know is what was said in chat
+      var h = air ? air.what.split(", with ads from ") : [""], all = lists.names(), f = function (t) { return (t || "").split(SEP).filter(function (n) { return all.indexOf(n) >= 0; }); }; return { shows: f(h[0]), ads: f(h[1]), every: own.every, many: own.many, order: own.order };
+    }
+    function coming() { var l = lists.is(); return l.connected && !l.ready && !l.bad; } // my lists are on their way
+    function stocked(cfg) { var all = lists.is().ready ? lists.names() : []; return !!cfg && cfg.shows.some(function (n) { return all.indexOf(n) >= 0; }); } // do I have its lists?
+    function secs1(p) { return lists.secs(p.m) || (p.show ? 600 : 30); }
+
+    // the running order: shows and breaks for the next hours after what is queued already
+    function fill1() {
+      var total = me.plan.reduce(function (s, p) { return s + secs1(p); }, 0); if (total >= rules.ahead || me.plan.length >= 150 || !stocked(me.cfg)) return;
+      lists.fresh(); var all = lists.names(), c = me.cfg, busy = there(), n = 0, shows = c.shows.filter(function (x) { return all.indexOf(x) >= 0; }), ads = c.ads.filter(function (x) { return all.indexOf(x) >= 0; }), rows = {};
+      coming1().forEach(function (p) { busy[p.m.key] = 1; });
+      function rowsOf(name) { return rows[name] = rows[name] || lists.items(name).filter(fit); }
+      function one(name, order) {
+        var full = rowsOf(name), free; if (!full.length) return null;
+        if (order === "order") { // after the last of this list that is queued or planned, or else where it was left the last time
+          var from1 = -1, where = {}; full.forEach(function (m, i) { where[m.key] = i; }); me.items.map(function (x) { return x.key; }).concat(me.plan.map(function (p) { return p.m.key; })).forEach(function (k) { if (has(where, k)) from1 = where[k]; }); if (from1 < 0) from1 = (own.pos[name] || 0) - 1;
+          for (var i = 1; i <= full.length; i++) { var m = full[(from1 + i) % full.length]; if (!busy[m.key]) return m; } return null;
+        }
+        var used = own.used[name] || {}; free = full.filter(function (m) { return !busy[m.key] && !used[m.key]; }); if (!free.length) { own.used[name] = {}; free = full.filter(function (m) { return !busy[m.key]; }); } return free.length ? free[Math.floor(Math.random() * free.length)] : null;
+      }
+      while (total < rules.ahead && me.plan.length < 150 && n++ < 150) {
+        var s = null; for (var i = 0; i < shows.length && !s; i++) s = one(shows[(me.shown + i) % shows.length], c.order); if (!s) break;
+        var add1 = [{ m: s, show: true }]; busy[s.key] = 1; me.shown++; me.plan.push(add1[0]);
+        if (ads.length && me.shown % c.every === 0) { var a = MANY[c.many], k = a[1] + Math.floor(Math.random() * (a[2] - a[1] + 1)); while (k--) { var ad = one(ads[Math.floor(Math.random() * ads.length)], "mixed"); if (ad) { busy[ad.key] = 1; var y = { m: ad, show: false }; me.plan.push(y); add1.push(y); } } }
+        total += add1.reduce(function (t, p) { return t + secs1(p); }, 0);
+      }
+    }
+    function coming1() { return Object.keys(me.waiting).map(function (k) { return me.waiting[k]; }).concat(me.plan); } // what is on its way into Up Next, and then the running order
+    function fit(m) { return !!m && !!m.key && !NEVER.test(m.type) && m.url.length <= 300 && (m.type !== "fi" || /^https:\/\/[^?#]+\.(mp4|m4v|webm|ogv|mov|mkv|flv|mp3|m4a|ogg|opus|flac|wav)([?#]|$)/i.test(m.id)); } // any web link counts as a file for CyTube, so a file has to look like one
+    function played(key) { // only what was really shown moves the place in a list
+      if (!me) return; me.cfg.shows.concat(me.cfg.ads).forEach(function (n) { var all = lists.items(n), i = -1; all.filter(fit).some(function (m, k) { if (m.key === key) i = k; return i >= 0; }); if (i < 0) return; if (me.cfg.order === "order") own.pos[n] = i + 1; (own.used[n] = own.used[n] || {})[key] = 1; }); keepOwn();
+    }
+    function says(t) { if (note1 !== t) { note1 = t; paint(); } }
+    function tick() {
+      if (!runs() || me.closing) return; if (!able1()) return says("You may not add videos right now, so the station waits.");
+      if (me.until && Date.now() > me.until) { me.until = 0; return stop("It has run for as long as you asked."); } if (Date.now() - me.kept > 20000) keepOn();
+      me.items = still1(me.items); settle1(); fill1(); var a = ahead(me.items), have = stocked(me.cfg), on = me.items.some(function (x) { return x.uid === cur; });
+      if (!me.plan.length && !me.job && !have && !coming()) { if (!me.short) { me.short = true; keepOn(); share(true); send1("has no more videos for the station"); } if (!a.n && !on) { me.closing = true; send1("has played everything, so the station is off"); } return; }
+      if (me.short && have) { me.short = false; spoke = -1e9; object(); share(true); }
+      if (me.job || Date.now() < me.wait) return share(); if (a.secs >= rules.ahead || me.items.length >= rules.most) { share(!me.full); me.full = true; return; }
+      if (!me.plan.length) { if (have) says("Everything in those lists is in Up Next already."); return share(); } share();
+      var mine = me, next = !a.n && lists.allowed(true) && !there()[me.plan[0].m.key], part = me.plan.splice(0, next ? 1 : 6); part.forEach(function (p) { me.waiting[p.m.key] = p; });
+      var over = false, job = lists.add("the station", part.map(function (p) { return p.m; }), { temp: true, quiet: true, next: next, each: function (m, d) { landed1(mine, m, d, next); }, then: function (j) {
+        over = true; if (me !== mine || mine.closing) return; mine.job = null; var back = []; part.forEach(function (p) { if (!mine.waiting[p.m.key]) return; if (j.why) back.push(p); delete mine.waiting[p.m.key]; }); mine.plan = back.concat(mine.plan);
+        mine.fails = j.done || j.why ? 0 : mine.fails + 1; note1 = ""; if (j.why) { note1 = j.why + " The station tries again when something has played."; mine.wait = Date.now() + 60000; }
+        keepOn(); paint(); if (mine.fails >= 5) return stop("Nothing could be added five times in a row, so the station stopped. Look at the list of shows."); setTimeout(tick, 30);
+      } }); if (!over) mine.job = job; // it can be over at once, when all of them are there already. With nothing of its own to come, the first one is added as "next": it needs no move
+    }
+    function landed1(mine, m, d, next) { // one of its videos is in, at the end: it goes behind the station's last one, or right after what is playing
+      if (me !== mine || mine.closing) { if (d.uid !== cur) socket.emit("delete", d.uid); return; } // too late
+      var p = me.waiting[m.key], i = at(d.uid), q = line[i], last; if (!p || !q) return; delete me.waiting[m.key]; me.items = still1(me.items); last = ahead(me.items).last;
+      me.items.push({ uid: d.uid, key: q.key, show: p.show, m: p.m, loose: !next && hasPermission("playlistmove") && !(last && at(last) === i - 1 && !me.items.some(function (x) { return x.loose; })) }); place1();
+    }
+    /* CyTube takes a video out first and then looks for the one it should go behind. If that one has just left, the moved one is gone for everybody, and nobody is told.
+       So: only behind a video of the station's own that is still to come, one move at a time, each after the last has been confirmed. Behind what is playing only if that isn't about to end. */
+    function lasts() { var q = line[at(cur)]; return !!q && (!q.temp || !q.secs || !clip || clip.secs - clip.at - (performance.now() - clip.heard) / 1000 > 12); }
+    function place1() {
+      if (!me || me.closing || Object.keys(me.moving).length) return; me.items = still1(me.items); var c = at(cur), x = me.items.filter(function (y) { if (y.i <= c) y.loose = false; return y.loose && !y.lost; })[0]; if (!x) return;
+      var to = ahead(me.items.filter(function (y) { return !y.loose; })).last; if (!to) { if (!lasts()) return; to = cur; } if (!(to > 0) || at(to) === x.i - 1) { x.loose = false; return place1(); }
+      if (!hasPermission("playlistmove")) return; me.moving[x.uid] = Date.now(); socket.emit("moveMedia", { from: x.uid, after: to });
+    }
+    var askedList = -1e9, clip = null;
+    function settle1() { // a move without an answer in 4 seconds: is the video still there? The list itself says so. CyTube gives it once a minute
+      Object.keys(me.moving).forEach(function (u) { if (Date.now() - me.moving[u] < 4000) return; delete me.moving[u]; me.items.forEach(function (x) { if (x.uid === +u) x.lost = true; }); });
+      if (me.items.some(function (x) { return x.lost; }) && performance.now() - askedList > 65000) { askedList = performance.now(); socket.emit("requestPlaylist"); } place1();
+    }
+    function relisted() { // the whole list has come in again: what a move has lost goes back to the front of the running order
+      if (!me || me.closing) return; var gone1 = me.items.filter(function (x) { return x.lost && at(x.uid) < 0 && x.m; }).map(function (x) { return { m: x.m, show: x.show }; }); me.plan = gone1.concat(me.plan); me.items = still1(me.items); me.items.forEach(function (x) { x.lost = false; }); setTimeout(tick, 0);
+    }
+    function sweep(list) { // out of Up Next, the next ones first. What is playing plays on
+      var go = list.filter(function (x) { return x.uid !== cur; }).sort(function (a, b) { return a.i - b.i; }); if (!hasPermission("playlistdelete")) return 0; go.forEach(function (x, i) { setTimeout(function () { if (x.uid !== cur && still1([x]).length) socket.emit("delete", x.uid); }, i * 250); }); return go.length * 250;
+    }
+    function close() { var m = me; clearTimeout(m.timer); m.closing = m.over = true; if (m.job) lists.drop(m.job); setTimeout(function () { if (me === m) me = null; paint(); }, Math.max(1500, sweep(still1(m.items)) + 500)); }
+
+    /* ----- telling the others' pages. Everybody who asks for the wheel's list hears that it is on; moderators' pages get the running order as well ----- */
+    function packed(p) { return (p.show ? "1" : "0") + p.m.url; }
+    function unpacked(t) { var m = typeof t === "string" && t.length <= 301 && /^[01]/.test(t) ? lists.item(t.slice(1)) : null; return fit(m) ? { m: m, show: t[0] === "1" } : null; } // anything but the address of a video is dropped here
+    function news(full) { var room1 = 12000, d = { v: 1, i: PAGE, t: air.since, u: me.until, w: what(me.cfg), x: me.short ? 1 : 0 }; if (full) { d.c = [me.cfg.shows, me.cfg.ads, me.cfg.every, me.cfg.many, me.cfg.order]; d.n = me.shown; d.q = me.items.map(function (x) { return [x.uid, x.show ? 1 : 0]; }); d.p = []; coming1().some(function (p) { room1 -= p.m.url.length + 4; if (room1 > 0) d.p.push(packed(p)); return room1 <= 0; }); } return d; }
+    function share(now1) { // often enough to be of use, seldom enough not to be a load
+      if (!runs() || !now1 && performance.now() - me.sharedAt < rules.share) return; var sig = coming1().map(packed).join() + (me.full ? "" : me.items.length) + me.short; if (sig === me.sig) return; me.sig = sig; me.sharedAt = performance.now(); keepOn();
+      if (air) runners().forEach(function (n) { if (!same(n, CLIENT.name) && ranked(n)) mail(n, news(true)); });
+    }
+    function knocked(name) { // somebody has just come in, or come back
+      var k = low(name), now1 = performance.now(); if (me ? !runs() || !holds() : catching || !halted || Date.now() - halted.at > 1200000 || !able1() || !ranked(name) || runners().filter(function (n) { return n !== k && ranked(n); })[0] !== low(CLIENT.name)) return;
+      if (now1 - (told[k] || -1e9) < 15000) return; told[k] = now1; mail(name, me ? news(ranked(name)) : { v: 1, off: 1, b: halted.by }); // no station here: one moderator's page tells other moderators' that it was stopped
+    }
+    var bits = {};
+    function part1(from1, text) { // only from somebody who may run the station: the one who does, at any time; anybody else only while I'm asking, and never over the word of the one who does
+      var m = /^lamplight:(t\w+):(\d+)\/(\d+):([A-Za-z0-9+/=]+)$/.exec(text), k, p, d, i, sure1 = !!air && !air.old && !air.gone && same(air.by, from1); if (!m || !ranked(from1) || !ON || me || +m[3] > 80 || +m[2] < 1 || +m[2] > +m[3] || !sure1 && (!catching || lives() && !air.old)) return;
+      if (catching) catching.heard = performance.now(); k = low(from1); p = bits[k]; if (!p || p.tag !== m[1]) p = bits[k] = { tag: m[1], got: [] }; p.got[m[2] - 1] = m[4]; for (i = 0; i < +m[3]; i++) if (!p.got[i]) return; delete bits[k];
+      try { d = JSON.parse(decodeURIComponent(escape(atob(p.got.join(""))))); } catch (e) { return; } if (!d || typeof d !== "object" || d.v !== 1) return;
+      if (d.off === 1) { if (sure1) return; known[k] = 1; halted = { by: typeof d.b === "string" ? d.b.slice(0, 20) : from1, out: false, at: Date.now() }; air = shared = null; return paint(); }
+      if (typeof d.w !== "string" || !/^[a-z0-9]{4}$/.test(d.i) || sure1 && d.i !== air.page) return; known[k] = 1;
+      function num(x) { return typeof x === "number" && isFinite(x) && x >= 0 ? x : 0; } function texts(x) { return Array.isArray(x) ? x.filter(function (t) { return typeof t === "string" && t.length <= 200; }).slice(0, 50) : []; }
+      air = { by: from1, page: d.i, what: cut(d.w.replace(/\s+/g, " "), 300), since: num(d.t), born: num(d.t), until: num(d.u), short: d.x === 1, gone: 0, old: false, fed: Date.now() }; claimed = 0; halted = null; ended = false;
+      if (Array.isArray(d.p) && Array.isArray(d.q) && Array.isArray(d.c) && able1()) { var byUid = {}; line.forEach(function (q) { byUid[q.uid] = q; });
+        shared = { cfg: { shows: texts(d.c[0]), ads: texts(d.c[1]), every: has(MANY, d.c[2]) ? d.c[2] : 1, many: has(MANY, d.c[3]) ? d.c[3] : 2, order: d.c[4] === "order" ? "order" : "mixed" }, shown: num(d.n), plan: d.p.slice(0, 200).map(unpacked).filter(Boolean),
+          items: d.q.slice(0, 300).filter(function (x) { return Array.isArray(x) && byUid[x[0]]; }).map(function (x) { return { uid: x[0], key: byUid[x[0]].key, show: !!x[1] }; }) }; }
+      paint();
+    }
+
+    /* ----- the station's page is gone: whoever is first in the order everybody shares takes over; those with the lists go before those with only the running order ----- */
+    var claimed = 0, claimAt = 0, prepared = 0;
+    function watch() {
+      var now1 = Date.now(), have, c, wait1, slept = now1 - beat > rules.gap;
+      if (slept && runs() && !me.closing) { putBy(false); air = shared = null; wake(); } beat = now1; tick(); // the computer was asleep: the line is gone too, even if the page hasn't been told yet
+      if (catching) { if (!down && performance.now() - catching.at > rules.ask && performance.now() - catching.heard > 2500) settled(); return; }
+      if (!air || down) return; if (!air.gone && !me && !same(air.by, CLIENT.name) && (!here(air.by) || !ranked(air.by))) { air.gone = now1; paint(); } if (!air.gone && !air.old) air.fed = now1;
+      if (air.gone && (now1 - air.fed > rules.gap || now1 - air.gone > 60000 && !remains())) { air = shared = null; ended = true; return paint(); } // nobody has kept it going for too long to start it again unasked
+      if (me || dead || !able1() || !air.gone && !air.short) return; if (lists.is().connected && !lists.is().ready && now1 - prepared > 30000) { prepared = now1; lists.pull().catch(function () {}); }
+      have = stocked(shared ? shared.cfg : heardCfg()); if (air.gone ? now1 - air.gone < rules.grace || !have && !(shared && shared.plan.length) : !have) { claimAt = 0; return; }
+      if (air.gone && !remains()) return;
+      if (!claimAt) { c = runners().filter(ranked); wait1 = Math.max(0, c.indexOf(low(CLIENT.name))) * rules.step + (have ? 0 : c.length * rules.step + 1000); claimAt = now1 + wait1; }
+      if (now1 >= claimAt && now1 - claimed > 10000) { claimed = now1; claimAt = 0; claiming = air.by; send1("took over the station from " + air.by); }
+    }
+    function remains() { return line.some(function (q, i) { return q.temp && same(q.by, air.by) || shared && shared.items.some(function (x) { return x.uid === q.uid; }); }); }
+
+    /* ----- catching up: for the first seconds, and after a dropped connection, nothing here is sure. The knock for the wheel's list asks for the station as well:
+       its page answers, and if it was stopped a moderator's page says so. CyTube also says the last 15 chat lines again. Only then is anything decided ----- */
+    function wake() { catching = { at: performance.now(), heard: -1e9, asked: false }; }
+    function putBy(quit) { rest = asIs(); rest.at = Math.min(rest.at, beat); rest.quit = quit; lose("", true); }
+    function cutOff() { // the line dropped: this page is no station any more. What it had is put by
+      var quit = lineOf("stop"); down = true; rejoin = false; catching = null; claiming = ""; clearTimeout(speak); out = out.filter(function (w) { var x = parse(w.msg); return !x || x.kind !== "air"; });
+      if (me && (me.sure || me.back) && !me.over) putBy(quit); else if (me) lose(quit || me.closing ? "" : "The connection dropped before the station was on. Start it again."); paint();
+    }
+    function reconnected() { if (!down) cutOff(); down = false; rejoin = true; air = shared = halted = null; bits = {}; told = {}; wake(); paint(); }
+    function kicked(d) { // CyTube lets each account in once: the page that comes last stays. This one is out, and goes on with nothing by itself
+      var twice = /duplicate login/i.test(d && d.reason || ""), was = !!me || !!rest; dead = true; claiming = ""; if (me && twice) keepOn(); lose("", twice); rest = null; try { sessionStorage.removeItem("lamplight_" + KEY + "_tab"); } catch (e) { /* fine */ } if (was && !twice) forget();
+      if (was) note1 = twice ? "Your account came into the room on another page, so this page has stopped feeding the station." : "This page was put out of the room, so it has stopped feeding the station."; paint();
+    }
+    function record() { // the station this browser was before the page was loaded again
+      var r = load(KEY + "_on", null); function obj(x) { return !!x && typeof x === "object"; } function texts(x) { return Array.isArray(x) ? x.filter(function (t) { return typeof t === "string"; }) : []; }
+      if (!obj(r) || !same(r.by, CLIENT.name) || !obj(r.cfg) || !Array.isArray(r.items) || !Array.isArray(r.plan) || !(r.at > 0)) return null; r.items = r.items.filter(obj); r.cfg = { shows: texts(r.cfg.shows), ads: texts(r.cfg.ads), every: has(MANY, r.cfg.every) ? r.cfg.every : 1, many: has(MANY, r.cfg.many) ? r.cfg.many : 2, order: r.cfg.order === "order" ? "order" : "mixed" }; return r;
+    }
+    function found(list) { return list.map(function (x) { var i = at(x.uid), q = i >= 0 && line[i].key === x.key ? line[i] : line.filter(function (l) { return l.key === x.key && l.temp && same(l.by, CLIENT.name); })[0]; return { uid: q ? q.uid : x.uid, key: x.key, show: !!x.show, due: +x.due || 0 }; }); }
+    function settled() {
+      if (air && air.old && here(air.by) && !same(air.by, CLIENT.name) && canAsk() && !catching.asked) { catching.asked = true; catching.at = performance.now() - Math.max(0, rules.ask - 2500); return knock(); } // once more, to be sure
+      var flag = !!rest, r = rest || (named() ? record() : null); if (!flag) try { flag = sessionStorage.getItem("lamplight_" + KEY + "_tab") === "1"; } catch (e) { /* fine */ }
+      catching = rest = null; rejoin = false; if (r && !me && !dead && able1()) goOn(r, flag);
+      if (!me && air && air.old && (same(air.by, CLIENT.name) || here(air.by) && canAsk())) air.gone = Date.now(); // chat says it runs, but its page doesn't
+      paint();
+    }
+    function goOn(r, flag) { // only if nobody has stopped it, nobody else has it, and it hasn't been away for too long
+      var was = !!air && same(air.by, CLIENT.name) && air.page === r.page, items = still1(found(r.items)), late = r.items.filter(function (x) { return x.due * 1000 > Date.now() - r.at + 120000; }), here1 = there(), mine;
+      function end1(why, tellThem) { forget(); note1 = why; sweep(items); if (tellThem) { bye = why; send1("stopped the station"); } }
+      if (halted) return end1(halted.out ? "" : halted.by + " stopped the station while this page was away.");
+      if (air && !was) { forget(); note1 = same(air.by, CLIENT.name) ? "" : air.by + " runs the station now."; return; }
+      if (r.quit) return end1("", true); if (r.until && Date.now() > r.until) return end1("It has run for as long as you asked.", true);
+      if (Date.now() - r.at > rules.gap) { forget(); air = shared = null; ended = true; return; }
+      if (late.length && !still1(found(late)).length) return end1("Its videos were taken out of Up Next while this page was away, so the station stopped.", true);
+      if (!items.length && !flag) return;
+      me = mine = fresh(r.cfg); me.back = true; me.items = items; me.until = +r.until || 0; me.shown = +r.shown || 0; note1 = "";
+      r.plan.map(unpacked).forEach(function (p) { if (!p || items.some(function (x) { return x.key === p.m.key; })) return; if (!here1[p.m.key]) return me.plan.push(p); var q = line.filter(function (l) { return l.key === p.m.key && l.temp && same(l.by, CLIENT.name); })[0]; if (q) me.items.push({ uid: q.uid, key: q.key, show: p.show }); }); // one of those had just been added when the line dropped
+      send1("carries on with the station: " + what(me.cfg)); if (lists.is().connected) lists.pull().catch(function () {}).then(function () { if (me === mine) tick(); });
+    }
+
+    /* ----- the tab ----- */
+    function usual() { var n = lists.names(), ad = /commerc|\bads?\b|advert|bumper|trailer|promo/i; if (own.shows || !n.length) return; own.ads = n.filter(function (x) { return ad.test(x); }).slice(0, 1); own.shows = n.filter(function (x) { return !ad.test(x); }).slice(-1); } // the first time: a list that sounds like ads is the breaks, another one the shows
+    function chips(name, all, on, press) { var g = el("div", "ll-chips"); g.setAttribute("role", "group"); g.setAttribute("aria-label", name); all.forEach(function (x) { var b = button("ll-chip", x[1], function () { press(x[0]); keepOwn(); paint(); }); b.setAttribute("aria-pressed", !!on(x[0])); g.append(b); }); return K.add(el("div", "ll-group"), el("h3", "", name), g); }
+    function choose(key) { return [function (x) { return own[key] === x; }, function (x) { own[key] = x; }]; }
+    function toggle(key) { return [function (x) { return own[key].indexOf(x) >= 0; }, function (x) { var i = own[key].indexOf(x), o = own[key === "shows" ? "ads" : "shows"], k = o.indexOf(x); if (i >= 0) return own[key].splice(i, 1); own[key].push(x); if (k >= 0) o.splice(k, 1); }]; }
+    function onAir() { return !!air && (!air.gone || Date.now() - air.gone < rules.grace + 40000); }
+    function paint() {
+      if (!began) return; var on = onAir(), mine = runs(), can1 = able1(), rank1 = named() && CLIENT.rank >= need("WHO_CAN_RUN_THE_STATION"), l = lists.is(), y = box.scrollTop, words, a = mine ? ahead(me.items = still1(me.items)) : null, nx = line[at(cur) + 1], go = null, b; if (l.ready) usual();
+      words = rest ? rest.quit ? "This page is off the line. The station stops as soon as it is back." : "This page lost its connection, so it adds nothing for now. It goes on when it is back, unless somebody has stopped the station or taken it over." : catching && !me && air && air.old ? "Asking the room whether the station is still on\u2026" : !on ? ended ? "The station stopped when everyone left." : air ? air.by + "\u2019s browser is gone and nobody could take over. What the station has queued still plays." : "Shows from saved lists, one after another, with ads between." + (!named() ? " Whether one is on, only people who are signed in are told." : can1 ? " This browser keeps it going while the page is open. If you leave, another moderator\u2019s page carries on." : " " + (need("WHO_CAN_RUN_THE_STATION") === 2 ? "A moderator can start it." : "Whoever this room allows can start it.")) :
+        me ? "This browser is the station." : same(air.by, CLIENT.name) && !air.gone ? "Another page of yours runs it." : air.gone ? air.by + "\u2019s browser is gone. Another moderator\u2019s page takes over in a moment." : air.by + "\u2019s browser runs it.";
+      if ((on || rest && !rest.quit) && rank1) go = button("ll-act ll-go", "Stop", stop);
+      else if (can1 && l.ready) { go = button("ll-act ll-go ll-main", me ? "One moment\u2026" : "Start", start); go.disabled = !!me; } else if (can1) go = button("ll-act ll-go", l.connected ? "Getting your lists\u2026" : "Connect your lists first", function () { frame.show("lists"); });
+      var held = [].indexOf.call(box.querySelectorAll("button"), document.activeElement); box.textContent = ""; K.add(box, b = K.add(el("div", "ll-air"), el("strong", "", on ? "On the air" : "Turn the room into a TV station"), el("p", "", words)));
+      if (on && air.what) b.append(el("p", "", air.what)); if (on && nx) b.append(el("p", "", "Next: " + nx.title));
+      if (mine && !me.closing) b.append(el("p", "", a.n ? count(a.n, "video") + " queued, " + K.long(a.secs) + " ahead." + (stocked(me.cfg) ? "" : " There is a running order for " + (me.plan.length ? "about " + K.long(me.plan.reduce(function (s, p) { return s + secs1(p); }, 0)) + " more" : "nothing more") + ", because this browser isn\u2019t connected to the lists. Connect them, and it goes on for good.") : "Filling Up Next\u2026"));
+      if (on && air.until) b.append(el("p", "", "It stops by itself at " + new Date(air.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + ".")); if (note1) b.append(el("p", "ll-bad", note1)); if (go) b.append(go);
+      if (!on && can1 && l.ready && !me && !rest) {
+        var n = lists.names().map(function (x) { return [x, x]; }), s1 = toggle("shows"), a1 = toggle("ads"), e1 = choose("every"), m1 = choose("many"), o1 = choose("order"), h1 = choose("hours"); K.add(box, chips("Shows", n, s1[0], s1[1]), chips("Ads between them", n, a1[0], a1[1]));
+        if (own.ads.length) K.add(box, chips("An ad break after every", [[1, "Show"], [2, "2 shows"], [3, "3 shows"]], e1[0], e1[1]), chips("Ads in a break", [1, 2, 3].map(function (x) { return [x, MANY[x][0]]; }), m1[0], m1[1]));
+        b = button("ll-up1", more ? "Fewer choices" : "More choices", function () { more = !more; paint(); }); b.setAttribute("aria-expanded", more); box.append(b); if (more) K.add(box, chips("Order of the shows", [["mixed", "Shuffled"], ["order", "In order"]], o1[0], o1[1]), chips("It stops by itself", [[0, "Never"], [3, "After 3 hours"], [6, "After 6 hours"]], h1[0], h1[1]));
+      }
+      if (held >= 0 && (held = box.querySelectorAll("button")[held])) held.focus({ preventScroll: true }); box.scrollTop = y; K.tabs.station.classList.toggle("ll-dot", on); K.heading(); quiet();
+    }
+    function quiet() { strip.hidden = !onAir() || panel.tab !== "next"; if (!strip.hidden) strip.firstChild.textContent = air.gone ? "The station is changing hands" : "The station is on, run by " + (runs() ? "this browser" : air.by); }
+
+    function heardClip(d) { if (d) clip = { secs: +d.seconds || clip && clip.secs || 0, at: +d.currentTime || 0, heard: performance.now() }; }
+    function listen() { // before the lists module does, so that a video is known here by the time that says whose it is
+      if (!ON) return;
+      [].forEach.call((id("queue") || side).children, function (li) { var m = $(li).data("media"), u = +(/pluid-(\d+)/.exec(li.className) || [])[1]; if (m) line.push(entry1({ uid: u, media: m, temp: li.classList.contains("queue_temp"), queueby: (li.getAttribute("title") || "").replace(/^Added by: /, "") })); }); cur = +window.PL_CURRENT || 0;
+      after("playlist", function (all) { line = (all || []).map(entry1); relisted(); }); after("changeMedia", heardClip); after("mediaUpdate", heardClip);
+      var err = Callbacks.errorMsg; Callbacks.errorMsg = function (d) { if (d && d.code === "REQ_PLAYLIST_LIMIT_REACHED" && performance.now() - askedList < 10000) return; err.apply(this, arguments); /* the station asked, not the person */ };
+      after("queue", function (d) { put(entry1(d.item), d.after); }); after("delete", function (d) { var i = at(d.uid); if (i >= 0) line.splice(i, 1); if (me) { if (me.wait) me.wait = Math.min(me.wait, Date.now() + 1500); setTimeout(tick, 200); } });
+      after("moveVideo", function (d) { var i = at(d.from); if (me) delete me.moving[d.from]; if (i >= 0) put(line.splice(i, 1)[0], d.after); if (me) { me.items.forEach(function (x) { if (x.uid === d.from) x.loose = x.lost = false; }); place1(); } }); after("setTemp", function (d) { var i = at(d.uid); if (i >= 0) line[i].temp = !!d.temp; });
+      after("setCurrent", function (u) { cur = u; var i = at(u); if (runs() && i >= 0 && me.items.some(function (x) { return x.uid === u; })) { played(line[i].key); keepOn(); } setTimeout(function () { tick(); if (panel.tab === "station") paint(); }, 200); });
+    }
+    function begin() {
+      if (!ON) return; began = true;
+      after("userLeave", function (d) { delete told[low(d.name)]; if (air && same(d.name, air.by) && !same(d.name, CLIENT.name)) { air.gone = Date.now(); paint(); setTimeout(paint, rules.grace + 41000); } });
+      after("login", function (d) { if (d.success && !me && !catching) wake(); }); ["rank", "setPermissions", "login", "setUserRank"].forEach(function (k) { after(k, function () { if (me) me.wait = 0; setTimeout(paint, 200); }); });
+      K.tab("station", "Station", "station", { box: box, title: function () { return "Station"; }, sub: function () { return onAir() ? "On the air" : "Off"; }, shown: function () { if (able1()) lists.fresh(); paint(); } });
+      K.add(strip, el("span"), button("ll-pill", "Station", function () { frame.show("station"); })); tabsAbove(strip); new MutationObserver(quiet).observe(body, { attributes: true, attributeFilter: ["data-ll-tab"] });
+      lists.on(function (w) { if (w === "doc" || w === "busy") paint(); if (w === "doc") setTimeout(tick, 0); }); setInterval(watch, 1000); wake(); paint();
+    }
+    function tabsAbove(n) { var t = side.querySelector(".ll-tabs"); side.insertBefore(n, t); }
+    return { listen: listen, begin: begin, hear: hear, knocked: knocked, part: part1, unsent: unsent, cutOff: cutOff, reconnected: reconnected, joined: function () { rejoin = false; }, rejoining: function () { return rejoin; }, kicked: kicked, page: PAGE, rules: rules, start: start, stop: stop, own: own, state: function () { return { on: onAir(), by: air && air.by, gone: !!air && !!air.gone, old: !!air && air.old, page: air && air.page, ended: ended, asking: !!catching, away: !!rest, short: !!air && air.short, mine: !!me, sure: runs(), items: me ? me.items.slice() : [], ahead: me ? ahead(still1(me.items)) : null, plan: me ? me.plan.map(packed) : [], shared: shared && { plan: shared.plan.map(packed), items: shared.items.length, cfg: shared.cfg }, note: note1, busy: !!me && (!!me.job || Object.keys(me.moving).length > 0 || me.items.some(function (x) { return x.loose; })) }; } };
   })();
 
   /* ===== joining CyTube's page ===== */
@@ -2301,6 +2687,7 @@ var LAMPLIGHT_SETTINGS = {
     var m = !meta.shadow && !meta.action && d.username !== "[server]" && parse(text);
     if (!m || ignored && m.kind === "odd") { if (d.time > joinedAt) telling(d.time); newest = Math.max(newest, d.time || 0); draw(d); if (d.time > joinedAt && !mine && !meta.shadow && !ignored && d.username !== "[server]") frame.unread(); return; }
     var key = d.time + "|" + d.username + "|" + text; // CyTube repeats recent lines after a dropped connection
+    if (m.kind === "air" && station.rejoining() && (seenLines[key] || d.time <= joinedAt) && rankOf(d.username, meta.modflair) >= need(RULE.air)) station.hear(d.username, m, d.time, true, true);
     if (seenLines[key]) return;
     seenLines[key] = 1; seenOrder.push(key); if (seenOrder.length > 200) delete seenLines[seenOrder.shift()];
     if (d.time <= joinedAt) return; // already read when this script started
@@ -2309,7 +2696,7 @@ var LAMPLIGHT_SETTINGS = {
     var verdict = follow(d.username, meta.modflair, text, d.time);
     if (verdict === "fake" || verdict === "old") {
       var buf = id("messagebuffer"), end = buf.lastElementChild; draw(d); // CyTube draws nothing for people you ignore
-      if (buf.lastElementChild !== end) tagFake(buf.lastElementChild, verdict === "old" ? "spun before you got here, not checked" : ""); }
+      if (buf.lastElementChild !== end) tagFake(buf.lastElementChild, verdict === "old" ? "spun before you got here, not checked" : m.kind === "air" ? "typed by hand, not the station" : ""); }
     else if (window.LASTCHAT) LASTCHAT.time = Math.max(LASTCHAT.time, d.time);
     if (m.kind === "won" && waiting && waiting.won) { clearTimeout(waiting.timer); waiting = null; pump(); }
   };
@@ -2319,14 +2706,15 @@ var LAMPLIGHT_SETTINGS = {
     var text = plain(d.msg);
     if (text.indexOf(SECRET) !== 0) return pm(d);
     if (d.time) { telling(d.time); newest = Math.max(newest, d.time); }
-    if (same(d.username, CLIENT.name)) receipt(text); else answerPart(d.username, text);
+    if (same(d.username, CLIENT.name)) receipt(text); else if (/^lamplight:t/.test(text)) station.part(d.username, text); else answerPart(d.username, text);
   };
   after("setUserMeta", function (d) { flipped(d.name, d.meta && d.meta.afk); });
   after("addUser", function (d) { away[low(d.name)] = { at: 0, was: !!(d.meta && d.meta.afk) }; });
   after("userLeave", function (d) { var k = low(d.name); delete known[k]; delete answered[k]; delete before[k]; delete turned[k]; dropJobs(d.name); });
-  after("userlist", function (l) { away = bare(); l.forEach(function (u) { away[low(u.name)] = { at: 0, was: !!(u.meta && u.meta.afk) }; }); });
-  after("disconnect", function () { if (waiting) clearTimeout(waiting.timer); waiting = null; dropJobs(); });
-  after("connect", function () { inStep = whole = vouched = false; since = 0; arrived = Date.now(); before = bare(); misses = 0; if (asking) clearTimeout(asking.timer); asking = null; askedAt = -1e9; setTimeout(function () { ask(); }, 2500); });
+  after("userlist", function (l) { away = bare(); l.forEach(function (u) { away[low(u.name)] = { at: 0, was: !!(u.meta && u.meta.afk) }; }); station.joined(); });
+  after("disconnect", function () { station.cutOff(); if (waiting) clearTimeout(waiting.timer); waiting = null; dropJobs(); });
+  after("kick", function (d) { station.kicked(d); });
+  after("connect", function () { station.reconnected(); inStep = whole = vouched = false; since = 0; arrived = Date.now(); before = bare(); misses = 0; if (asking) clearTimeout(asking.timer); asking = null; askedAt = -1e9; setTimeout(function () { ask(); }, 2500); });
   after("login", function (d) { if (d.success) setTimeout(function () { ask(); wheel.refresh(); frame.again(); }, 400); });
   after("cooldown", function (ms) { if (waiting) { clearTimeout(waiting.timer); var w = waiting; w.timer = setTimeout(function () { if (waiting === w) send(); }, (+ms || 1000) + 300); } });
   after("noflood", function (d) { if (waiting && d.action === "chat") giveUp("You're muted on this channel, so the wheel can't hear you."); });
@@ -2407,15 +2795,17 @@ var LAMPLIGHT_SETTINGS = {
     });
     // A spin still turning can be joined only when it is the very last line, because CyTube keeps that line's exact time.
     // What it says is on the wheel is never taken as the list: anyone can type such a line.
-    var final = readable.filter(Boolean).pop();
+    var final = readable.filter(Boolean).pop(), then = joinedAt, later = null;
+    for (var z = readable.length - 1; z >= 0; z--) if (readable[z]) { if (later) then = then && later.when && readable[z].when ? then - apart(readable[z].when, later.when) * 1000 : 0; later = readable[z]; later.time = then; } // about when each was said; 0 = can't tell
     buf.textContent = "";
     rows.forEach(function (r, i) {
       var x = readable[i], m = x && parse(x.text);
       if (!m) { buf.append(r); return; }
       if (m.kind === "no") { known[low(x.who)] = 1; note(x.who, { kind: "text", text: " says " + m.who + "'s spin didn't count" }); return; }
-      if (m.kind === "odd" || rankOf(x.who, x.rank) < need(RULE[m.kind])) { buf.append(r); if (m.kind === "odd") tagFake(r); else whole = false; return; }
+      if (m.kind === "odd" || rankOf(x.who, x.rank) < need(RULE[m.kind])) { buf.append(r); if (m.kind === "odd") tagFake(r); else if (m.kind === "air") tagFake(r, "typed by hand, not the station"); else whole = false; return; }
       if (m.kind !== "won") known[low(x.who)] = 1;
       if (m.kind === "mode" || m.kind === "over" || m.kind === "ground") { exact = x === final; setLook(m.kind, m.key, joinedAt || 1); exact = false; note(x.who, m); return; }
+      if (m.kind === "air") { if (station.hear(x.who, m, x.time, true) === false) { buf.append(r); tagFake(r, "typed by hand, not the station"); } return; }
       if (m.kind === "add" || m.kind === "take" || m.kind === "clear") { change(m, x.who, 0); note(x.who, m); return; }
       if (m.kind === "spin") {
         // two spins close together: only the first counted, and here there is no telling which one that was
@@ -2438,7 +2828,7 @@ var LAMPLIGHT_SETTINGS = {
   }
 
   body.classList.add("ll"); if (id("chatline") && !id("chatline").placeholder) id("chatline").placeholder = "Say something";
-  lists.begin(); frame.begin();
+  station.listen(); lists.begin(); station.begin(); frame.begin(); if (S.LISTS) frame.invited(LINKED);
   CHANNEL.motd = CHANNEL.motd || ""; if (id("cs-motdtext")) id("cs-motdtext").value = untag(id("cs-motdtext").value);
   nowPlaying(); pollBars(); catchUp();
   var kept = tagged(CHANNEL.motd); if (kept) mergeLook(kept);
@@ -2448,7 +2838,7 @@ var LAMPLIGHT_SETTINGS = {
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.LAMPLIGHT = {
-    wheel: wheel, lists: lists, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
+    wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();
