@@ -1984,9 +1984,9 @@ var LAMPLIGHT_SETTINGS = {
     function clear() { text.value = ""; typed(); }
     function where(next, end) { return add(el("div", "ll-where"), can("playlistnext") ? button("ll-pill ll-main", "Play next", next) : null, button("ll-pill" + (can("playlistnext") ? "" : " ll-main"), "Add to end", end)); }
     function hint(t) { return el("p", "ll-hint", t); }
-    /* many links at once, one per line or with spaces or commas between. The field itself is one line of 2000 characters, so they are kept beside it and it says how many there are */
+    /* many links at once, one per line or with spaces or commas between; words among them are left out. The field itself is one line of 2000 characters, so they are kept beside it and it says how many there are */
     var batch = null;
-    function many(t) { var all = t.trim().split(/\s+|,(?=https?:)/).filter(Boolean); return all.length > 1 && all.every(isLink) ? all.map(function (u) { return u.replace(/^(www\.|youtu\.be)/i, "https://$1"); }) : null; }
+    function many(t) { var all = t.trim().split(/\s+|,(?=https?:)/).filter(isLink); return all.length > 1 ? all.map(function (u) { return u.replace(/^(www\.|youtu\.be)/i, "https://$1"); }) : null; }
     function hold(all) { batch = { all: all, label: all.length + " links" }; text.value = batch.label; typed(); text.focus(); }
     function sendAll(all, next) {
       if (!lists.allowed(next)) return toast("You may not add videos here right now.");
