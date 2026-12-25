@@ -1878,10 +1878,13 @@ var LAMPLIGHT_SETTINGS = {
     var parsed = 0; function index() { wanted = {}; Object.keys(doc.playlists).forEach(function (n) { links(doc.playlists[n]).forEach(function (u) { var m = item(u); if (m) wanted[m.key] = 1; }); }); Object.keys(queued()).forEach(function (k) { learn(queued.media[k]); }); }
     function names() { return doc ? Object.keys(doc.playlists).sort(function (a, b) { return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }); }) : []; }
     function items(name) { return doc && has(doc.playlists, name) ? links(doc.playlists[name]).map(function (u) { return item(u) || { url: u, key: "", type: "", id: "" }; }) : []; }
-    function title(m) { var t = titles[m.key]; return t ? t[0] : ""; }
+    /* CyTube calls a file "Raw Video" unless it is told a title or finds one inside. The database keeps links only, so: the title this browser has seen it with, or else the file's own name */
+    var RAW = /^raw (video|audio|file)$/i;
+    function filed(u) { try { return decodeURIComponent(new URL(u).pathname.split("/").pop()).replace(/\.\w{2,4}$/, "").trim().slice(0, 200); } catch (e) { return ""; } }
+    function title(m) { var t = titles[m.key], n = t ? t[0] : ""; return m.type === "fi" && (!n || RAW.test(n)) ? filed(m.id) || n : n; }
     function secs(m) { var t = titles[m.key]; return t ? t[1] : 0; }
     function sum1(all) { var s = 0, miss = 0; all.forEach(function (m) { if (titles[m.key]) s += secs(m); else miss++; }); return { secs: s, miss: miss }; }
-    var keep; function learn(m) { if (!m || !m.title) return false; var k = m.type + ":" + m.id, t = titles[k]; if (!wanted[k] || t && t[0] === m.title && t[1] === (m.seconds || 0)) return false; titles[k] = [String(m.title).slice(0, 200), m.seconds || 0]; clearTimeout(keep); keep = setTimeout(function () { for (var x in titles) if (!wanted[x]) delete titles[x]; store("titles", titles); }, 1500); return true; }
+    var keep; function learn(m) { if (!m || !m.title) return false; var k = m.type + ":" + m.id, t = titles[k]; if (t && RAW.test(m.title) && !RAW.test(t[0])) m = { type: m.type, id: m.id, title: t[0], seconds: m.seconds }; if (!wanted[k] || t && t[0] === m.title && t[1] === (m.seconds || 0)) return false; titles[k] = [String(m.title).slice(0, 200), m.seconds || 0]; clearTimeout(keep); keep = setTimeout(function () { for (var x in titles) if (!wanted[x]) delete titles[x]; store("titles", titles); }, 1500); return true; }
     // CyTube remembers every video that was ever added here to stay, with its title. An empty search gets them all; asked once, and only if something is missing
     function library() { if (tried || !doc || !hasPermission("seeplaylist") || !Object.keys(wanted).some(function (k) { return !titles[k]; })) return; tried = true; asked = Date.now(); socket.emit("searchMedia", { source: "library", query: "" }); }
     function queued() { var o = {}; queued.media = {}; [].forEach.call((id("queue") || side).children, function (li) { var m = $(li).data("media"); if (m) { o[m.type + ":" + m.id] = li; queued.media[m.type + ":" + m.id] = m; } }); return o; }
@@ -1905,7 +1908,7 @@ var LAMPLIGHT_SETTINGS = {
       if (!j.left.length) { if (!sent.some(function (x) { return x.job === j; })) { jobs.splice(jobs.indexOf(j), 1); tell("job"); tell(j); if (j.then) j.then(j); return step(); } }
       else {
         if (now1 - last > 6000) spare = mod() ? 9 : 3;
-        wait = last + pace() - now1; if (wait <= 0 && sent.length < 4) { var m = j.left.shift(); last = now1; spare--; sent.push({ m: m, job: j, at: now1 }); socket.emit("queue", { id: m.id, type: m.type, pos: j.next ? "next" : "end", temp: j.temp }); wait = pace(); } else if (sent.length >= 4) wait = 1000;
+        wait = last + pace() - now1; if (wait <= 0 && sent.length < 4) { var m = j.left.shift(); last = now1; spare--; sent.push({ m: m, job: j, at: now1 }); var q1 = { id: m.id, type: m.type, pos: j.next ? "next" : "end", temp: j.temp }; if (m.type === "fi" && title(m)) q1.title = title(m); socket.emit("queue", q1); wait = pace(); } else if (sent.length >= 4) wait = 1000;
       }
       tell("job"); clock1 = setTimeout(step, Math.max(20, wait));
     }
@@ -1981,9 +1984,20 @@ var LAMPLIGHT_SETTINGS = {
     function clear() { text.value = ""; typed(); }
     function where(next, end) { return add(el("div", "ll-where"), can("playlistnext") ? button("ll-pill ll-main", "Play next", next) : null, button("ll-pill" + (can("playlistnext") ? "" : " ll-main"), "Add to end", end)); }
     function hint(t) { return el("p", "ll-hint", t); }
+    /* many links at once, one per line or with spaces or commas between. The field itself is one line of 2000 characters, so they are kept beside it and it says how many there are */
+    var batch = null;
+    function many(t) { var all = t.trim().split(/\s+|,(?=https?:)/).filter(Boolean); return all.length > 1 && all.every(isLink) ? all.map(function (u) { return u.replace(/^(www\.|youtu\.be)/i, "https://$1"); }) : null; }
+    function hold(all) { batch = { all: all, label: all.length + " links" }; text.value = batch.label; typed(); text.focus(); }
+    function sendAll(all, next) {
+      if (!lists.allowed(next)) return toast("You may not add videos here right now.");
+      if (!S.LISTS) { $("#mediaurl").val(all.join(",")); id(next ? "queue_next" : "queue_end").click(); return clear(); } // CyTube's own way
+      var j = lists.add("your links", all.map(function (u) { var m = lists.item(u); return m || { url: u, key: "", type: "", id: "" }; }), { next: next, temp: once() }); clear(); if (!j.total) saved.result(j);
+    }
     function typed() {
-      var t = text.value.trim(), kind = !t ? "" : isLink(t) ? "link" : "words"; find.textContent = ""; body.classList.toggle("ll-adding", !!kind); wipe.hidden = !t; lead.className = "ll-ic ll-i-" + (kind === "link" ? "link" : kind ? "find" : "plus");
-      if (kind === "link") {
+      var t = text.value.trim(), some = batch && t === batch.label ? batch.all : many(t), kind = !t ? "" : some ? "many" : isLink(t) ? "link" : "words"; if (!some) batch = null; find.textContent = ""; body.classList.toggle("ll-adding", !!kind); wipe.hidden = !t; lead.className = "ll-ic ll-i-" + (kind === "link" || some ? "link" : kind ? "find" : "plus");
+      if (some) {
+        find.append(add(el("div", "ll-found"), add(el("span", "ll-tile"), ic("link")), add(el("div"), el("strong", "", some.length + " links"), el("p", "", "They go in one by one, in this order. Enter adds them to the end" + (once() ? ", to play once" : ""))), where(function () { sendAll(some, true); }, function () { sendAll(some, false); })));
+      } else if (kind === "link") {
         var name; if (isFile(t)) { name = el("input", "form-control"); name.type = "text"; name.placeholder = "Title (optional)"; name.setAttribute("aria-label", "Title, optional"); name.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); send(t, "end", name.value); } }); }
         var tile = add(el("span", "ll-tile"), ic("link")), h = /^(?:https?:\/\/)?(?:www\.)?([^\/]*)/i.exec(t)[1];
         find.append(add(el("div", "ll-found"), tile, add(el("div"), el("strong", "", "Link from " + h), el("p", "", "Enter adds it to the end" + (once() ? ", to play once" : ""))), name, where(function () { send(t, "next", name && name.value); }, function () { send(t, "end", name && name.value); })));
@@ -2011,12 +2025,13 @@ var LAMPLIGHT_SETTINGS = {
       setTimeout(function () { var li = one("#queue > .pluid-" + d.item.uid), q = id("queue"); if (!li) return; q.scrollTop = li.offsetTop - q.clientHeight / 2; li.classList.add("ll-new"); setTimeout(function () { li.classList.remove("ll-new"); }, 2400); }, 700);
     });
     text.addEventListener("input", typed); text.addEventListener("focus", function () { if (panel.tab !== "next") show("next"); });
-    form.addEventListener("submit", function (e) { e.preventDefault(); var t = text.value.trim(); if (t) { if (isLink(t)) send(t, "end"); else search(); } });
+    form.addEventListener("submit", function (e) { e.preventDefault(); var t = text.value.trim(), some = batch && t === batch.label ? batch.all : many(t); if (t) { if (some) sendAll(some, false); else if (isLink(t)) send(t, "end"); else search(); } });
+    text.addEventListener("paste", function (e) { var some = many(e.clipboardData && e.clipboardData.getData("text") || ""); if (some) { e.preventDefault(); hold(some); } }); // before the field makes one line of them and cuts it off
     text.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (text.value) clear(); else text.blur(); } });
     document.addEventListener("paste", function (e) { // a link pasted anywhere lands in the field
-      var t = (e.clipboardData && e.clipboardData.getData("text") || "").trim(), at = e.target;
-      if (at.closest && at.closest("input, textarea, [contenteditable]") || !isLink(t) || form.hidden || wheel.isOpen() || one(".modal.in") || !body.classList.contains("ll") || body.classList.contains("ll-full")) return;
-      e.preventDefault(); open(true); show("next"); text.value = t; typed(); text.focus();
+      var t = (e.clipboardData && e.clipboardData.getData("text") || "").trim(), at = e.target, some = many(t);
+      if (at.closest && at.closest("input, textarea, [contenteditable]") || !isLink(t) && !some || form.hidden || wheel.isOpen() || one(".modal.in") || !body.classList.contains("ll") || body.classList.contains("ll-full")) return;
+      e.preventDefault(); open(true); show("next"); if (some) return hold(some); text.value = t; typed(); text.focus();
     });
 
     /* ----- the list: a title, then one quiet line ----- */
@@ -2359,7 +2374,7 @@ var LAMPLIGHT_SETTINGS = {
       // while videos go in, one line says so on every tab, with a way to stop
       var feedT = el("span"), feedB = el("i"), feedX = button("ll-pill", "Stop", function () { lists.cancel(); }); add(feed, feedB, feedT, feedX); feed.setAttribute("role", "status");
       function strip() { var p = lists.progress(); feed.hidden = !p || p.quiet || p.of < 2; if (feed.hidden) return; feedT.textContent = p.off ? "Waiting for CyTube to come back\u2026" : "Adding " + p.name + ": " + n1(p.at) + " of " + n1(p.of) + (p.secs > 5 ? " \u00B7 " + long(p.secs < 60 ? Math.ceil(p.secs / 5) * 5 : p.secs) + " left" : ""); feedB.style.width = 100 * p.at / p.of + "%"; }
-      return { box: box, marks: marks, invited: invited, title: function () { return openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (!s.ready) return ""; if (openL) { var all = lists.items(openL), l = length(all); return videos(all.length) + (l ? " \u00B7 " + l : ""); } return count(lists.names().length, "list"); },
+      return { box: box, marks: marks, invited: invited, result: result, title: function () { return openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (!s.ready) return ""; if (openL) { var all = lists.items(openL), l = length(all); return videos(all.length) + (l ? " \u00B7 " + l : ""); } return count(lists.names().length, "list"); },
         shown: function () { lists.fresh(); if (lists.is().ready) lists.library(); draw(); } };
     })();
 
