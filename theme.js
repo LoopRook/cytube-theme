@@ -48,7 +48,11 @@ var LAMPLIGHT_SETTINGS = {
     show: { name: "MST3K", about: "As on the show", picture: "mst-a.png" },
     big: { name: "MST3K Pointing", about: "Larger figures, one of them pointing", picture: "mst-c.png" },
     // "moving" is the folder with this one's pieces, "walk" the one with the walks. The still picture shows until they are here, and for people whose computer is set to less movement
-    move: { name: "MST3K Moving", about: "They walk in, move a little, and walk out", picture: "mst-m.png", moving: "seated/", walk: "walk/" }
+    move: { name: "MST3K Moving", about: "They walk in, move a little, and walk out", picture: "mst-m.png", moving: "seated/", walk: "walk/" },
+    // the same three in the middle. "middle" is how far the pieces stand from their places at the right, in pixels of the picture; "seats" the row that goes with them, "wide" the longer row for MOVING_MIDDLE: "slide"
+    showmid: { name: "MST3K Centred", about: "In the middle of the row", picture: "mst-a-mid.png" },
+    bigmid: { name: "MST3K Pointing Centred", about: "Larger figures, in the middle", picture: "mst-c-mid.png" },
+    movemid: { name: "MST3K Moving Centred", about: "They walk in to the middle, move a little, and walk out", picture: "mst-m-mid.png", moving: "seated/", walk: "walk/", middle: 768, seats: "seats-mid.png", wide: "seats-wide.png" }
   },
   PICTURES_FROM: "",                    // the folder with those files, as an https address. Empty = the folder theme.js itself came from.
                                         // If theme.js is not called that, or lives apart from theme.css, fill this in
@@ -58,6 +62,7 @@ var LAMPLIGHT_SETTINGS = {
   MOVING_FIGURES: "lively",             // turning, nodding, leaning, laughing.   barely 20 to 60 s, little 8 to 30 s, lively 2.5 to 9 s
   MOVING_ARM: "little",                 // the arm going up to point.   barely 8 to 15 min, little 3 to 6 min, lively 35 to 90 s
   MOVING_WALK: true,                    // the three walk in when MST3K Moving is switched on, and out when it is switched off. false = they appear and vanish
+  MOVING_MIDDLE: "walk",                // how MST3K Moving Centred gets to the middle: "walk" = they walk all the way. "slide" = they sit down at the right, then the picture moves along the row
 
   // The channel's notice (CyTube calls it the MOTD). true = one line at the top of Chat, a press opens it. false = never shown in the room.
   // The room's mode and Background are remembered in it either way, unseen.
@@ -362,7 +367,7 @@ var LAMPLIGHT_SETTINGS = {
   // A spin counts only if it names the list this screen can trust. Until there is one, the spin waits (see "catching up").
   function ends(time) { return time + plan(time, 2).secs * 1000 + 400; }
   function clock() { return Date.now() - (isFinite(lag) ? lag * 1000 : 0); } // about what CyTube's own clock says
-  function telling(time) { var l = (Date.now() - time) / 1000; if (l < lag) { lag = l; moving.clock(); } } // CyTube's clock, read off something that has just come in
+  function telling(time) { var l = (Date.now() - time) / 1000; if (l < lag) { var by = lag - l; lag = l; moving.clock(); if (by < 3) sooner(by); } } // CyTube's clock, read off something that has just come in
   function hold(user, m, time) {
     keep({ m: m, user: user, time: time });
     note(user, { kind: "text", text: " is spinning the wheel. Checking the list with the room first" });
@@ -391,15 +396,23 @@ var LAMPLIGHT_SETTINGS = {
     spin = { by: user, mine: same(user, CLIENT.name), names: names, without: m.kept ? m.off : "", blank: !m.names && names[0] === "No. 1", time: time, plan: plan(time, n), unchecked: !checked, late: late != null }; missedOne = false;
     note(user, { kind: "spin", n: n });
     var gone = late != null ? late : Math.max(0, (Date.now() - time) / 1000 - lag);
-    run(gone > spin.plan.secs + 3 ? spin.plan.secs : gone > 1.5 ? gone : 0);
+    run(gone > spin.plan.secs + 3 ? spin.plan.secs : gone);
     return "ok";
   }
   function run(gone) {
     var s = spin;
-    s.t0 = performance.now() - gone * 1000;
+    s.t0 = performance.now() - gone * 1000; // when it began for the room. It ends at t0 + secs on every screen, however late this one heard of it
     if (gone >= s.plan.secs) return finish(true);
-    wheel.show(s);
-    s.timer = setTimeout(function () { if (spin === s) finish(false); }, (s.plan.secs - gone) * 1000 + 100);
+    chase(s, gone <= Math.min(1.5, s.plan.secs * 0.35) ? gone : 0); // heard a little late: from the start, a touch faster, until it is where the others are. Later than that it joins them in mid-spin
+    wheel.show(s); due(s);
+  }
+  function due(s) { clearTimeout(s.timer); s.timer = setTimeout(function () { if (spin === s) finish(false); }, s.t0 + s.plan.secs * 1000 + 100 - performance.now()); }
+  function chase(s, behind) { var now = performance.now(), left = s.plan.secs - (now - s.t0) / 1000; s.behind = behind; s.since = now; s.over = Math.max(0.05, Math.min(Math.max(1, behind * 2), left * 0.5)); }
+  function ran(s, now) { return (now - s.t0) / 1000 - (s.behind ? s.behind * (1 - KIT.smooth((now - s.since) / 1000 / s.over)) : 0); } // how far into the spin this screen shows it
+  // this screen has learned that CyTube's clock is further on than it thought
+  function sooner(by) {
+    var s = spin, now = performance.now(), at; if (!s || s.done || !s.t0 || !s.timer) return;
+    at = ran(s, now); s.t0 -= by * 1000; chase(s, Math.max(0, (now - s.t0) / 1000 - at)); due(s);
   }
   function finish(quiet) {
     var s = spin;
@@ -814,38 +827,78 @@ var LAMPLIGHT_SETTINGS = {
       return best;
     }
 
-    /* The walks. Every pose is one frame of the show with all three in it, on two sheets per walk: one travels with the man, one
-       stays put. Each layer gets one animation holding its whole part, and all of them start at one moment of CyTube's clock, so
-       everybody sees the same step at the same time and whoever comes later drops in at the right place. No script runs meanwhile.
-       cell = [left, top, width, height] of a pose, seen from the point that travels (the top of his head); path = [film frame, x, y] */
-    var CLIP = {"path":{"in-walk":[[354,2002,789],[356,1987,789],[358,1971,789],[360,1955,789],[362,1940,789],[364,1924,789],[366,1908,791],[368,1897,791],[370,1878,791],[372,1862,790],[374,1843,791],[376,1829,794],[378,1814,797],[380,1801,798],[382,1788,803],[384,1776,808],[386,1760,815],[388,1752,819],[390,1742,823],[392,1739,823],[394,1739,825],[396,1740,832],[398,1738,847],[400,1734,859],[402,1726,876],[404,1723,884],[406,1721,895]],"out-walk":[[114,1720,903],[116,1723,893],[118,1726,883],[120,1730,866],[122,1733,857],[124,1737,840],[126,1740,830],[128,1748,818],[130,1752,813],[132,1762,806],[134,1768,803],[136,1780,799],[138,1790,797],[140,1801,794],[142,1808,793],[144,1817,791],[146,1822,791],[148,1830,788],[150,1834,788],[152,1840,786],[154,1845,786],[156,1852,786],[158,1858,788],[160,1866,791],[162,1876,791],[164,1888,791],[166,1896,790],[168,1904,791],[170,1912,790],[172,1921,790]]},"in-walk":{"cell":[-124,-8,311,281],"cols":5,"rows":6,"frames":[354,356,358,360,362,364,366,368,370,372,374,376,378,380,382,384,386,388,390,392,394,396,398,400,402,404,406]},"in-sit":{"cell":[1557,889,354,173],"cols":5,"rows":6,"frames":[408,410,412,414,416,418,420,422,424,426,428,430,432,434,436,438,440,443,446,449,452,455,458,461,464,467,470,475]},"out-sit":{"cell":[1565,880,371,182],"cols":5,"rows":6,"frames":[32,35,38,41,44,47,50,53,56,59,62,65,68,71,74,77,80,83,86,89,94,96,98,100,102,104,106,108,110,112]},"out-walk":{"cell":[-83,-8,289,284],"cols":6,"rows":5,"frames":[114,116,118,120,122,124,126,128,130,132,134,136,138,140,142,144,146,148,150,152,154,156,158,160,162,164,166,168,170,172]}};
-    var FPS = 24000 / 1001, LEAD = 1200, SETTLE = 380, UP = "steps(1,end)"; // LEAD: time for the pictures to get here. SETTLE: to sit still before getting up
-    var WALKS = {
-      enter: { from: 350, to: 477, sheets: ["in-walk", "in-sit"], swap: 407 },
-      leave: { from: 32, to: 197, sheets: ["out-walk", "out-sit"], swap: 113 }
+    /* The walks. walk/in.js and walk/out.js hold every frame of the show as outlines, and for each point how far it goes by the next
+       frame, so there is a picture for any moment in between and it is drawn at whatever rate the screen has. Where they are comes from
+       CyTube's clock alone: everybody sees the same step at the same time, and whoever comes later drops in at the right place.
+       To the middle they have further to go than the film shows. "walk": one pose of the film, bent smoothly, carries them past the other seats,
+       and the film takes over (or lets go) at the frame "cut". "slide": as at the right, and the picture moves along the row while they sit */
+    var PER = 30000 / 1001, LEAD = 1200, SETTLE = 380, ALONG = 1.835; // PER: frames a second. LEAD: time for the files to get here. SETTLE: to sit still before getting up. ALONG: seconds the row takes
+    var WALKS = { // in frames, and the seconds the extra distance takes
+      enter: { file: "in", end: 154, cut: 25, more: 5.24, pace: 178, x: 1843, y: 791, servo: [1822, 1800], servoAt: [1790, 975], crow: [1906, 1919], crowAt: [1925, 985], sway: 2 },
+      leave: { file: "out", end: 193, cut: 144, more: 5.84, pace: 178, from: 92, x: 1822, y: 787, servo: [1844, 1862], servoAt: [1868, 975], crow: [1882, 1897], crowAt: [1920, 990], sway: 5 }
     };
-    function lasts(kind) { return (WALKS[kind].to - WALKS[kind].from) / FPS * 1000; }
-    function xy(x, y) { return "translate(" + x + "px," + y + "px)"; }
-    function during(a, b, w) { return [[w.from, a <= w.from ? 1 : 0, UP]].concat(a > w.from ? [[a, 1, UP]] : [], b < w.to ? [[b, 0]] : []); }
-    function flip(s) { return s.frames.map(function (f, i) { return [i ? (f + s.frames[i - 1]) / 2 : f, xy(-(i % s.cols) * s.cell[2], -Math.floor(i / s.cols) * s.cell[3]), UP]; }); }
-    // smooth while he walks; exactly as filmed, pose by pose, while he bends, sits or gets up
-    function track(l, still) { return l.map(function (p, i) { var q = still(p[0]); return [q && i ? (p[0] + l[i - 1][0]) / 2 : p[0], xy(p[1], p[2]), q ? UP : "linear"]; }); }
-    // what each layer does, as [film frame, transform or opacity, curve to the next]
-    function script(kind) {
-      var w = WALKS[kind], l = CLIP.path[w.sheets[0]], a = l[0], z = l[l.length - 1], y = l[l.length - 7], inn = kind === "enter";
-      var go = track(l, function (f) { return inn ? f > 391 : f < 126; });
-      if (inn) go.unshift([w.from, xy(a[1] + 31, a[2])]); else go.push([w.to, xy(z[1] + (z[1] - y[1]) / (z[0] - y[0]) * (w.to - z[0]), z[2])]);
-      return { go: go, poses: w.sheets.map(function (k) { return flip(CLIP[k]); }), shown: inn ? [during(w.from, w.swap, w), during(w.swap, w.to - 1, w)] : [during(w.swap, w.to, w), during(w.from + 1.5, w.swap, w)],
-        cast: inn ? during(w.to - 1, w.to, w) : during(w.from, w.from + 1.5, w) };
+    var over1 = null, films = {}; // over1: the overlay the figures belong to, also while they are leaving. films: the files read so far
+    function way() { return !over1 || !over1.middle ? "" : S.MOVING_MIDDLE === "slide" && over1.wide ? "slide" : "walk"; }
+    function plan(kind) { // from which frame, and the seconds before the film, in it and after it
+      var w = WALKS[kind], h = way(), inn = kind === "enter", more = h === "walk" ? w.more : h ? ALONG : 0, a = h === "walk" && inn ? w.cut : 0, z = h === "walk" && !inn ? w.cut : w.end;
+      return { way: h, inn: inn, a: a, before: inn === (h === "walk") ? more : 0, film: (z - a) / PER, after: inn === (h === "walk") ? 0 : more };
     }
+    function lasts(kind) { var p = plan(kind); return (p.before + p.film + p.after) * 1000; }
+    function xy(x, y) { return "translate(" + x + "px," + y + "px)"; }
+    function unpack(rows, count) { // five rows of numbers, each the difference from the one before: how many outlines and points; x; y; how far x and y go
+      var at = [0, 0, 0, 0, 0], poses = [];
+      function n(r) { var v = 0, q = 0, d, c; do { c = rows[r].charCodeAt(at[r]++); d = c > 96 ? c - 71 : c > 64 ? c - 65 : c > 47 ? c + 4 : c === 43 ? 62 : 63; if (c !== c) throw new Error("walk: cut short"); v |= (d & 31) << q; q += 5; } while (d & 32); return v & 1 ? -(v + 1) / 2 : v / 2; }
+      while (count--) { for (var lines = [], c = n(0); c--;) { var m = n(0) * 4, l = new Float32Array(m), p = [0, 0, 0, 0]; for (var j = 0; j < m; j++) l[j] = (p[j & 3] += n(1 + (j & 3))) / 4; lines.push(l); } poses.push(lines); }
+      return poses;
+    }
+    // a script and not a picture or a request, so that it comes from wherever theme.js may come from
     function fetchWalk(kind, o) {
-      var got = {}; return Promise.all(WALKS[kind].sheets.map(function (k) { var i = got[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.walk + k + ".png"); return i.decode(); })).then(function () { return got; });
+      var k = WALKS[kind].file; if (films[k]) return Promise.resolve(films[k]);
+      return new Promise(function (yes, no) {
+        var tag = document.createElement("script"); tag.async = true; tag.src = address(o.walk + k + ".js");
+        tag.onerror = function () { tag.remove(); no(new Error("walk: " + k)); };
+        tag.onload = function () { tag.remove(); try { var all = window.LAMPLIGHT_WALKS || {}, d = all[k]; if (!films[k]) films[k] = { slots: d.slots, poses: unpack(d.film, d.slots.length), rig: unpack(d.rig, 1)[0] }; delete all[k]; yes(films[k]); } catch (e) { no(e); } };
+        document.head.append(tag);
+      });
+    }
+    // The way past the other seats: Mike bobs and leans, Servo rides in his arms, Crow bounces on his own. s: seconds from the moment the film takes over or lets go;
+    // there everything is exactly the film's pose. Every step has its own length and strength, so no two are alike
+    function luck(n, k) { var v = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); }
+    function soft(x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+    function paces(s, len, seed) { for (var n = 0, a = 0, d; ; n++) { d = len * (.86 + .28 * luck(n, seed)); if (a + d > s) return n + (s - a) / d; a += d; } } // how many steps in s seconds
+    function strength(q, k) { var n = Math.floor(q), f = soft(q - n); return .55 + .9 * (luck(n, k) * (1 - f) + luck(n + 1, k) * f); }
+    function far(w, s) { var v = w.from || w.pace, T = 2; return s < T ? v * s + (w.pace - v) * s * s / T / 2 : (v + w.pace) / 2 * T + w.pace * (s - T); }
+    function carry(w, s) {
+      var q = paces(s, .5, 7), c = paces(s, .19, 3), e = soft(s / .45), P = Math.PI, a = strength(q, 1), b = strength(q, 2), h = strength(c, 5);
+      var bob = -1.8 * a * (1 - Math.cos(2 * P * q)), lean = .011 * b * Math.sin(P * q), nod = .03 * strength(q, 4) * Math.sin(P * q * .7) * e;
+      var sy = 4.2 * b * Math.sin(P * q - .5 * e) + 1.4 * Math.sin(2 * P * q), sr = .045 * a * Math.sin(P * q * .8 - .7 * e) * e, cy = 2.6 * h * Math.sin(P * c), cx = w.sway * h * Math.sin(P * c * .5) * e, cr = .05 * h * Math.sin(P * c * .5 + 1) * e;
+      return { by: far(w, s) + 1.3 * a * Math.sin(2 * P * q), bend: function (p) {
+        var x = p[0], y = p[1], up = soft((1000 - y) / 60), wh = soft((848 - y) / 22) * soft((46 - Math.abs(x - w.x)) / 8), ws = soft((x - w.servo[0]) / (w.servo[1] - w.servo[0])) * up, wc = soft((x - w.crow[0]) / (w.crow[1] - w.crow[0])) * soft((1004 - y) / 34) * soft((y - 860) / 20), nx, ny = bob * up, u, v;
+        if (w.from) ws *= 1 - wc;
+        nx = lean * (1000 - y) * up * (1 - wc);
+        if (wh) { u = x - w.x; v = y - (w.y + 58); nx += wh * -nod * v; ny += wh * nod * u; }
+        if (ws) { u = x - w.servoAt[0]; v = y - w.servoAt[1]; nx += ws * -sr * v; ny += ws * (sr * u + sy); }
+        if (wc) { u = x - w.crowAt[0]; v = y - w.crowAt[1]; nx += wc * (-cr * v + cx); ny += wc * (cr * u + cy); }
+        p[0] = x + nx; p[1] = y + ny;
+      } };
+    }
+    // The pen: a canvas just large enough for the three, in the screen's own dots. It moves by whole dots, the rest is in the drawing
+    var WIDE = 470, HIGH = 336, TOP = 746, LEFT = 1487;
+    function pen(into, off) {
+      var c = el("canvas", "ll-mv-pen"), g = c.getContext("2d"), z = 0, x0 = null; into.append(c);
+      return { box: c, fit: function (s) { if (!(s > 0)) s = 1; if (s === z) return; z = s; x0 = null; c.width = Math.ceil(WIDE * z); c.height = Math.ceil(HIGH * z); },
+        draw: function (lines, part, dx, bend) {
+          dx += off; var x = Math.round((LEFT + dx) * z) / z, p = [0, 0], k, l, i; if (x !== x0) c.style.transform = xy(x0 = x, TOP) + " scale(" + 1 / z + ")";
+          g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(z, 0, 0, z, (dx - x) * z, -TOP * z); g.beginPath();
+          for (k = 0; k < lines.length; k++) { l = lines[k]; for (i = 0; i < l.length; i += 4) { p[0] = l[i] + l[i + 2] * part; p[1] = l[i + 1] + l[i + 3] * part; if (bend) bend(p); if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); } g.closePath(); }
+          g.fill();
+        } };
     }
 
     /* on the page */
-    var host0 = el("div"), host = null, stage, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
+    var host0 = el("div"), host = null, stage, all, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
     var fade = null, IN = 400, OUT = 200, FADE = 800; // the whole picture comes and goes softly, by CyTube's clock: from IN after it was switched on (time for the picture to get here; then LEAD is up and they walk in), or OUT after it was switched off
-    var cast, act = null, film = {}, came = false, off = 0, went = "", late; // act: the walk under way. film: the sheets here so far. off: when it was switched off, while they are leaving
+    var cast, act = null, film = {}, came = false, off = 0, went = "", late; // act: the walk under way. film: the ways in and out that are here so far. off: when it was switched off, while they are leaving
     function css(p) { return "translate(" + p[0] + "px," + p[1] + "px) rotate(" + p[2] + "deg) scale(" + p[3] + ",1)"; }
     function shift(k, from, to, ms, gone, curve) {
       var e = parts[k]; if (runs[k]) runs[k].cancel(); runs[k] = null; e.style.transform = to;
@@ -873,26 +926,28 @@ var LAMPLIGHT_SETTINGS = {
       clearTimeout(fade.timer); fade.base = clock() - performance.now(); fade.run.startTime = performance.now() - (clock() - fade.at);
       fade.timer = setTimeout(safe(function () { if (!fade) return; if (clock() < fade.at + FADE - 20) return pinFade(); var then = fade.then; if (then) then(); else unfade(); }), Math.max(0, fade.at + FADE - clock()));
     }
-    function halt() { if (!act) return; act.runs.forEach(function (r) { r.cancel(); }); act.boxes.forEach(function (b) { b.remove(); }); cast.style.visibility = ""; act = null; }
+    function halt() { if (!act) return; cancelAnimationFrame(act.frame); act.pen.box.remove(); cast.style.visibility = ""; row1(1); act = null; }
+    function row1(k) { if (over1 && over1.middle) all.style.transform = xy(-over1.middle * k, 0); } // how far the row has moved along: 0 = as at the right
     function walk(kind, at, then) { // from wherever it should be by now
-      halt(); clearTimeout(timer); var p = script(kind), w = WALKS[kind], ms = lasts(kind), go = el("div", "ll-mv-walk"), runs = [], boxes = [go];
-      function play(e, l) {
-        var keys = l.map(function (s) { var k = { offset: Math.min(1, Math.max(0, (s[0] - w.from) / (w.to - w.from))), easing: s[2] || "linear" }; k[typeof s[1] === "number" ? "opacity" : "transform"] = s[1]; return k; });
-        if (keys[0].offset > 0) keys.unshift($.extend({}, keys[0], { offset: 0, easing: "linear" }));
-        keys.push($.extend({}, keys[keys.length - 1], { offset: 1 })); runs.push(e.animate(keys, { duration: ms, fill: "both" }));
-      }
-      w.sheets.forEach(function (k, i) { // a window the size of one pose, and the sheet jumping behind it
-        var s = CLIP[k], c = s.cell, win = el("div", "ll-mv-pose"), sheet = el("div", "ll-mv-walk"), pic = film[kind][k];
-        win.style.cssText = "left:" + c[0] + "px;top:" + c[1] + "px;width:" + c[2] + "px;height:" + c[3] + "px"; pic.style.cssText = "width:" + c[2] * s.cols + "px;height:" + c[3] * s.rows + "px";
-        sheet.append(pic); win.append(sheet); (i ? stage : go).append(win); boxes.push(win); play(win, p.shown[i]); play(sheet, p.poses[i]);
-      });
-      stage.append(go); play(go, p.go); play(cast, p.cast);
-      act = { kind: kind, at: at, ms: ms, runs: runs, boxes: boxes, go: go, then: then }; pin();
+      halt(); clearTimeout(timer); var slide = way() === "slide";
+      act = { kind: kind, at: at, ms: lasts(kind), plan: plan(kind), film: film[kind], pen: pen(slide ? all : stage, slide || !over1.middle ? 0 : -over1.middle), then: then, drawn: 0, shown: null }; cast.style.visibility = "hidden"; fit(); pin(); paint(Math.max(0, clock() - at)); act.frame = requestAnimationFrame(tock);
     }
     function pin() { // the walk's start, on this screen's own clock, and its end
-      clearTimeout(timer); base = clock() - performance.now(); var gone = clock() - act.at; act.runs.forEach(function (r) { r.startTime = performance.now() - gone; });
-      timer = setTimeout(safe(function () { if (clock() < act.at + act.ms - 20) pin(); else act.then(); }), Math.max(0, act.ms - gone));
+      clearTimeout(timer); base = clock() - performance.now();
+      timer = setTimeout(safe(function () { if (clock() < act.at + act.ms - 20) pin(); else act.then(); }), Math.max(0, act.ms - (clock() - act.at)));
     }
+    var tock = safe(function (now) { // once a frame while they walk, and never else. A screen with more than 200 a second gets every other one
+      if (!act) return; var t = now + base - act.at; if (t < act.ms) act.frame = requestAnimationFrame(tock); if (now - act.last < 5) return; act.last = now; paint(Math.max(0, Math.min(act.ms, t)));
+    });
+    function paint(ms) { // the three as they are so many ms into the walk
+      var p = act.plan, f = act.film, w = WALKS[act.kind], u = ms / 1000 - p.before, i = 0, part, rig; act.shown = ms;
+      if (p.way === "slide") row1(p.inn ? glideBy((u - p.film) / ALONG) : 1 - glideBy(ms / 1000 / ALONG));
+      if (p.way === "walk" && (p.inn ? u < 0 : u > p.film)) { rig = carry(w, p.inn ? -u : u - p.film); act.pose = -1; act.part = 0; act.pen.draw(f.rig, 0, rig.by, rig.bend); act.drawn++; return; }
+      u = p.a + Math.max(0, Math.min(p.film, u)) * PER; while (i < f.slots.length - 2 && f.slots[i + 1] <= u + 1e-6) i++;
+      part = Math.min(1, (u - f.slots[i]) / (f.slots[i + 1] - f.slots[i])); if (act.pose === i && act.part === part) return;
+      act.pose = i; act.part = part; act.pen.draw(f.poses[i], part, 0); act.drawn++;
+    }
+    function glideBy(x) { return x <= 0 ? 0 : x >= 1 ? 1 : x < .5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x); }
     function seated() { halt(); begin(); }
     function fetchOut() { // for the walk out; without them they simply vanish
       var o = S.OVERLAYS[key], mine = run; if (film.leave || !S.MOVING_WALK || !o || !o.walk) return;
@@ -918,35 +973,38 @@ var LAMPLIGHT_SETTINGS = {
       Object.keys(parts).forEach(function (k) { var s = latest(k, now); if (s && s.at > done) put(s, now); });
       done = now; wait();
     }
-    function fit() { if (host) stage.style.transform = "scale(" + (parseFloat(getComputedStyle(host).width) || 0) / 1920 + ")"; } // not clientWidth: that is rounded
+    function fit() { // not clientWidth: that is rounded
+      if (!host) return; var z = (parseFloat(getComputedStyle(host).width) || 0) / 1920; stage.style.transform = "scale(" + z + ")";
+      if (act) { act.pen.fit(z * (window.devicePixelRatio || 1)); if (act.shown !== null) { act.pose = null; paint(act.shown); } }
+    }
     function stop() {
-      run++; clearTimeout(timer); clearTimeout(late); act = null; film = {}; came = false; off = 0; if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
+      run++; clearTimeout(timer); clearTimeout(late); if (act) cancelAnimationFrame(act.frame); act = null; film = {}; came = false; off = due = 0; if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
     }
     // The still picture is up already. It gives way once every piece is here, and stays if one can't be had
     function start() {
-      stop(); var o = S.OVERLAYS[key], mine = run; if (!able(o)) return;
+      stop(); var o = S.OVERLAYS[key], mine = run; if (!able(o)) return; var slide = way() === "slide", row2 = slide ? o.wide : o.seats || "seats.png";
       var pics = {}, names = Object.keys(PIECES), walks = null, left = comes() - clock();
       if (on && S.MOVING_WALK && o.walk && left > 300) { // they are about to walk in, or doing so: nobody sits there yet. Should their pictures not be here by the time they sit, they are seen seated
-        over.style.backgroundImage = "url(" + JSON.stringify(address(o.moving + "seats.png")) + ")"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
+        over.style.backgroundImage = "url(" + JSON.stringify(address(o.moving + (way() === "slide" ? "seats.png" : o.seats || "seats.png"))) + ")"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
         walks = Promise.race([fetchWalk("enter", o), new Promise(function (r) { setTimeout(r, left); })]).then(function (got) { if (mine === run && got) film.enter = got; }).catch(function () { if (mine === run && !host) picture(); });
       }
-      Promise.all([walks].concat(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + k + ".png"); return i.decode(); }))).then(function () {
+      Promise.all([walks].concat(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + (k === "seats" ? row2 : k + ".png")); return i.decode(); }))).then(function () {
         if (mine !== run) return;
         clearTimeout(late);
-        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage); cast = el("div", "ll-mv-walk");
+        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage); cast = el("div", "ll-mv-walk"); all = el("div", "ll-mv-walk"); row1(1);
         names.forEach(function (k) {
-          var p = PIECES[k], box = stage; pics[k].style.cssText = "left:" + p[0] + "px;top:" + p[1] + "px;width:" + p[2] + "px;height:" + p[3] + "px";
+          var p = PIECES[k], box = slide ? all : stage; pics[k].style.cssText = "left:" + p[0] + "px;top:" + p[1] + "px;width:" + (slide && k === "seats" ? p[2] + o.middle : p[2]) + "px;height:" + p[3] + "px";
           if (p.length > 4) { box = parts[k] = el("div", "ll-mv-joint"); box.style.transformOrigin = p[4] + "px " + p[5] + "px"; (parts[p[6]] || cast).append(box); shift(k, "", css(idle(k)), 0, 0); }
           box.append(pics[k]);
         });
-        stage.append(cast); over.append(host); fit(); size = new ResizeObserver(fit); size.observe(host); over.style.backgroundImage = "none"; menus();
+        all.append(cast); stage.append(all); over.append(host); fit(); size = new ResizeObserver(fit); size.observe(host); over.style.backgroundImage = "none"; menus();
         if (!document.hidden) begin(); if (!film.enter) fetchOut();
       }).catch(function () { if (mine === run) giveUp(); });
     }
     function still() { stop(); picture(); }
     function picture() { var o = S.OVERLAYS[key]; over.hidden = !o; over.style.backgroundImage = o && o.picture ? "url(" + JSON.stringify(address(o.picture)) + ")" : ""; }
     function giveUp() { if (off) return gone(); stiff[key] = 1; still(); menus(); } // whatever goes wrong with the moving one, the still one is what people see
-    function safe(fn) { return function () { try { fn(); } catch (e) { giveUp(); } }; }
+    function safe(fn) { return function (a) { try { fn(a); } catch (e) { giveUp(); } }; }
     document.addEventListener("visibilitychange", safe(function () { if (off) return gone(); if (!host) return; if (document.hidden) unfade(); if (off) gone(); else if (document.hidden) { clearTimeout(timer); halt(); } else if (due) place(); else begin(); }));
     if (calm.addEventListener) calm.addEventListener("change", function () { if (key) { unfade(); setLook("over", key, lookAt.over, true, hearsay("over")); } else if (off) gone(); });
     return {
@@ -956,13 +1014,13 @@ var LAMPLIGHT_SETTINGS = {
           var was = key, back = fade && !fade.up; key = k;
           if (was && !k) { if (leave(at)) { went = was; return; } went = ""; off = at; if (!dim(at && at + OUT, false, gone)) gone(); return; } // no walk: as they are, seats and all
           var bare1 = over.hidden; if (off) stop(); picture(); if (!was && k) { if (!(fade || bare1) || !dim(at && at + IN, true)) unfade(); } else if (back || !k) unfade();
-          timetable(at); start();
+          over1 = S.OVERLAYS[k]; timetable(at); start();
         })();
       },
       leaving: function () { return off ? went : ""; }, fading: function () { return fade ? { up: fade.up, at: +fade.run.currentTime, ms: FADE, from: fade.at } : null; }, skip: function () { if (off) gone(); },
       // the page has learned more about CyTube's clock
       clock: safe(function () { if (fade && Math.abs(clock() - performance.now() - fade.base) > 20) pinFade(); if (fade && !fade.up) return; if (!host || document.hidden) return; if (act) { if (Math.abs(clock() - performance.now() - base) > 20) { if (act.kind === "leave" || clock() < comes()) pin(); else seated(); } return; } if (off) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
-      info: function () { return { up: !!host, walk: act && { kind: act.kind, at: +act.runs[0].currentTime, ms: act.ms, places: [act.go].concat(act.boxes.slice(1).map(function (b) { return b.firstChild; })).map(function (e) { return getComputedStyle(e).transform; }) }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
+      info: function () { return { up: !!host, walk: act && { kind: act.kind, at: act.shown, ms: act.ms, way: act.plan.way, pose: act.pose, part: act.part, drawn: act.drawn }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
       pose: pose, timetable: timetable, pieces: Object.keys(PIECES).slice(1),
       starts: function (r, a, b) { var w = rows[r], o = []; if (w) for (var n = Math.floor(a / w.gap); startOf(w, n) < b; n++) if (startOf(w, n) >= a) o.push([startOf(w, n), r ? "arm" : whose(n)]); return o; }
     };
@@ -1611,7 +1669,7 @@ var LAMPLIGHT_SETTINGS = {
       raf = 0; if (!open) return;
       var now = performance.now(), dt = Math.min(0.05, (now - last) / 1000 || 0.016), n = F.names.length, moving = false, i, h; last = now; F.step = 0; F.moving = going && !calm.matches;
       if (F.moving) { // with reduced motion the wheel stays where it is until the result is due, like everyone's
-        var t = (now - view.t0) / 1000, a = angleAt(view.route, t);
+        var t = ran(view, now), a = angleAt(view.route, t);
         F.step = Math.max(0, a - angleAt(view.route, t - 1 / 60));
         for (i = Math.min(n - 1, Math.floor(Math.max(0, a - F.turn) / (TAU / n))); i > 0; i--) F.heat[(under(a, n) + i) % n] = 1; // every name that went by lights, even between two frames
         F.turn = a; moving = true;
@@ -1908,7 +1966,7 @@ var LAMPLIGHT_SETTINGS = {
       if (!j.left.length) { if (!sent.some(function (x) { return x.job === j; })) { jobs.splice(jobs.indexOf(j), 1); tell("job"); tell(j); if (j.then) j.then(j); return step(); } }
       else {
         if (now1 - last > 6000) spare = mod() ? 9 : 3;
-        wait = last + pace() - now1; if (wait <= 0 && sent.length < 4) { var m = j.left.shift(); last = now1; spare--; sent.push({ m: m, job: j, at: now1 }); var q1 = { id: m.id, type: m.type, pos: j.next ? "next" : "end", temp: j.temp }; if (m.type === "fi" && title(m)) q1.title = title(m); socket.emit("queue", q1); wait = pace(); } else if (sent.length >= 4) wait = 1000;
+        wait = last + pace() - now1; if (wait <= 0 && sent.length < 4) { var m = j.left.shift(); last = now1; spare--; sent.push({ m: m, job: j, at: now1 }); var q1 = { id: m.id, type: m.type, pos: j.next ? "next" : "end", temp: j.temp }; if (m.type === "fi" && (m.name || title(m))) q1.title = m.name || title(m); socket.emit("queue", q1); wait = pace(); } else if (sent.length >= 4) wait = 1000;
       }
       tell("job"); clock1 = setTimeout(step, Math.max(20, wait));
     }
@@ -1940,6 +1998,43 @@ var LAMPLIGHT_SETTINGS = {
     return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, adopt: adopt1, invite: invite, invited: asked1, answer: answer, rules: rules, pull: pull, fresh: fresh, save: save, rename: rename, remove: remove, names: names, items: items, item: item, owns: function (k) { return has(wanted, k); }, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
       sig: function (n) { return doc && has(doc.playlists, n) ? sig(doc.playlists[n]) : ""; }, key: function (k) { if (conn) { conn = { baseUrl: conn.baseUrl, dbId: conn.dbId, token: k.trim() }; store(KEY, conn); } },
       is: function () { return { connected: !!conn, trying: trying, theirs: theirs, other: !!other && !conn, ready: !!doc, busy: busy, bad: bad, adding: jobs.length > 0 }; } };
+  })();
+
+  /* ===== Many videos added at once =====
+     CyTube puts new rows in one after another and fades each in, 0.4 s apiece: 3,000 take twenty minutes. When more than a few wait, its own code still makes every row,
+     but without the fade, as many as fit in a moment, and then the page gets its turn. Whatever it has queued between them (a removal, a move) keeps its place.
+     Should CyTube's code ever be another, it goes its own way. */
+  (function () {
+    var Q = window.PL_ACTION_QUEUE, FEW = 5, start = [pump, 20000], more = false, round = 0, own = { queue: Callbacks.queue, playlist: Callbacks.playlist, setTemp: Callbacks.setTemp };
+    var ok = !!Q && Array.isArray(Q._q) && [Q.next, Q.release, Q.reset, window.playlistFind, own.queue, own.playlist, own.setTemp].every(function (f) { return typeof f === "function"; }); if (!ok) return; var next = Q.next;
+    function waits(n) { return !!Q._q[n] && !!Q._q[n].video; }
+    Callbacks.queue = function (d) { var was = Q._q[Q._q.length - 1], e; own.queue.apply(this, arguments); e = Q._q[Q._q.length - 1]; if (e && e !== was && e !== start && d && d.item) e.video = d; }; // still waiting: remember which it is
+    Q.next = function () { if (ok && Q._q[0] !== start) { for (var n = 0; n <= FEW && waits(n);) n++; if (n > (more ? 0 : FEW)) Q._q.unshift(start); } return next.apply(this, arguments); };
+    // "Added" can be followed by "plays once" before the row is there, and CyTube then forgets that
+    Callbacks.setTemp = function (d) { Q._q.forEach(function (e) { if (e.video && e.video.item.uid === d.uid) e.video.item.temp = d.temp; }); return own.setTemp.apply(this, arguments); };
+    // the whole list anew: what still waits is in it already, and would be there twice
+    Callbacks.playlist = function () { if (ok && (Q._q.length || Q._lock)) { round++; more = false; $("#queue li").stop(true); Q.reset(); window.PL_WAIT_SCROLL = false; } return own.playlist.apply(this, arguments); };
+    function atTop(q) { // the first row in view, and where it is
+      var all = q.children, lo = 0, hi = all.length - 1, mid; if (hi < 0 || q.scrollTop < 1) return null; while (lo < hi) { mid = lo + hi >> 1; if (all[mid].offsetTop + all[mid].offsetHeight > q.scrollTop) hi = mid; else lo = mid + 1; } return { li: all[lo], at: all[lo].offsetTop };
+    }
+    function pump(plq) {
+      var t, long1 = document.hidden ? 1000 : 40, mine = round, q = id("queue"), show = $.fn.show, find = window.playlistFind, made = {}, top = atTop(q), other = false, late = false, back, e, d, li; frame.told(); t = performance.now(); // from here: finding one's place in a long list can take as long as that by itself
+      function free() { if (mine === round) plq.release(); }
+      var stand = Object.create(plq); stand.release = function () { back = true; if (late) free(); };
+      $.fn.show = function (how, then) { if (how !== "fade" || typeof then !== "function") return show.apply(this, arguments); this.css("display", ""); then.call(this[0]); return this; };
+      window.playlistFind = function (uid) { // the same row as its own finds. That one goes through the whole list for every video that goes behind another
+        var l = made[uid]; if (l && l.parentNode === q) return l; for (l = q.firstElementChild; l && !l.classList.contains("pluid-" + uid);) l = l.nextElementSibling; if (l) made[uid] = l; return l || false;
+      };
+      try {
+        do {
+          e = Q._q.shift(); d = e.video; back = false; e[0].call(e, stand); if (!back) { late = true; ok = false; return; } // it waits for something I don't know
+          li = d.after === "append" ? q.lastElementChild : d.after === "prepend" ? q.firstElementChild : (li = window.playlistFind(d.after)) && li.nextElementSibling; if (d.after !== "append") other = true;
+          if (li && li.classList.contains("pluid-" + d.item.uid)) { made[d.item.uid] = li; frame.dress(li); } else frame.told();
+        } while (waits(0) && performance.now() - t < long1);
+      } catch (x) { ok = false; if (!find(d.item.uid)) Q._q.unshift(e); } finally { $.fn.show = show; window.playlistFind = find; }
+      if (ok) frame.told(true); if (top && other) { q.style.overflowAnchor = "none"; var by = top.li.offsetTop - top.at; if (by) q.scrollTop += by; q.style.overflowAnchor = ""; } // what one is reading stays where it is
+      more = ok && waits(0); setTimeout(free, 0);
+    }
   })();
 
   var frame = (function () {
@@ -1977,6 +2072,7 @@ var LAMPLIGHT_SETTINGS = {
     var form = el("form", "ll-add"), text = el("input"), lead = ic("plus"), wipe = button("ll-wipe", "", function () { clear(); text.focus(); }, "Clear"), find = el("section", "ll-find"), mine = -1e9;
     text.type = "text"; text.placeholder = "Paste a link or search"; text.setAttribute("aria-label", "Add to Up Next: paste a link, or search YouTube"); text.autocomplete = "off"; text.spellcheck = false; text.maxLength = 2000; wipe.append(ic("close")); add(form, lead, text, wipe);
     function isLink(t) { if (/^(https?:\/\/|www\.|youtu\.be\/)\S+$/i.test(t)) return true; try { return /^\w\w:\S+$/.test(t) && !!parseMediaLink(t).type; } catch (e) { return false; } }
+    function withHttps(t) { return t.replace(/^(www\.|youtu\.be)/i, "https://$1"); }
     function isFile(t) { try { return parseMediaLink(t).type === "fi"; } catch (e) { return false; } }
     // CyTube ticks "add as temporary" until it knows what you may do, and leaves it ticked. Out of sight that would surprise people, so it starts unticked
     var chose = false; $(document).on("change", ".add-temp", function () { chose = true; $(".add-temp").prop("checked", this.checked); });
@@ -1984,13 +2080,24 @@ var LAMPLIGHT_SETTINGS = {
     function clear() { text.value = ""; typed(); }
     function where(next, end) { return add(el("div", "ll-where"), can("playlistnext") ? button("ll-pill ll-main", "Play next", next) : null, button("ll-pill" + (can("playlistnext") ? "" : " ll-main"), "Add to end", end)); }
     function hint(t) { return el("p", "ll-hint", t); }
-    /* many links at once, one per line or with spaces or commas between; words among them are left out. The field itself is one line of 2000 characters, so they are kept beside it and it says how many there are */
+    /* many links at once, one per line or with spaces or commas between, in quotes or brackets or not; words among them are left out. The field itself is one line of 2000 characters, so they are kept beside it and it says how many there are */
     var batch = null;
-    function many(t) { var all = t.trim().split(/\s+|,(?=https?:)/).filter(isLink); return all.length > 1 ? all.map(function (u) { return u.replace(/^(www\.|youtu\.be)/i, "https://$1"); }) : null; }
+    function many(t) {
+      var all = []; t.trim().split(/\s+/).forEach(function (w) { all.push.apply(all, w.split(/^https?:/.test(w) ? /,(?=https?:)/ : /,(?=["'(\[{<\u201C\u2018\u00AB]*(?:https?:\/\/|www\.|youtu\.be\/))/i)); }); // a whole address may hold ",www." itself
+      all = all.map(unwrap).filter(isLink); return all.length > 1 ? all.map(withHttps) : null;
+    }
+    function unwrap(u) { // without what the text around it put there. A bracket or an apostrophe at the end goes only if it wasn't opened inside the address
+      var q = /^["'(\[{<\u201C\u2018\u00AB]*/.exec(u)[0], quoted = /['\u2018]/.test(q), over = {}, n, c; u = u.slice(q.length);
+      for (n = u.length; n; n--) { // each kind of bracket is counted once, however many there are
+        c = u.charAt(n - 1); if (/[.,;">\u201D\u00BB]/.test(c) || quoted && /['\u2019]/.test(c)) continue; if (!/[)\]}]/.test(c)) break;
+        if (over[c] === undefined) over[c] = u.slice(0, n).split(c).length - u.split(c === ")" ? "(" : c === "]" ? "[" : "{").length; if (over[c]-- <= 0) break;
+      }
+      return u.slice(0, n);
+    }
     function hold(all) { batch = { all: all, label: all.length + " links" }; text.value = batch.label; typed(); text.focus(); }
     function sendAll(all, next) {
       if (!lists.allowed(next)) return toast("You may not add videos here right now.");
-      if (!S.LISTS) { $("#mediaurl").val(all.join(",")); id(next ? "queue_next" : "queue_end").click(); return clear(); } // CyTube's own way
+      if (!S.LISTS) { $("#mediaurl").val(all.join(",")); $("#addfromurl-title-val").val(""); /* the last file's, if CyTube hasn't cleared it yet */ id(next ? "queue_next" : "queue_end").click(); return clear(); } // CyTube's own way
       var j = lists.add("your links", all.map(function (u) { var m = lists.item(u); return m || { url: u, key: "", type: "", id: "" }; }), { next: next, temp: once() }); clear(); if (!j.total) saved.result(j);
     }
     function typed() {
@@ -1998,15 +2105,19 @@ var LAMPLIGHT_SETTINGS = {
       if (some) {
         find.append(add(el("div", "ll-found"), add(el("span", "ll-tile"), ic("link")), add(el("div"), el("strong", "", some.length + " links"), el("p", "", "They go in one by one, in this order. Enter adds them to the end" + (once() ? ", to play once" : ""))), where(function () { sendAll(some, true); }, function () { sendAll(some, false); })));
       } else if (kind === "link") {
-        var name; if (isFile(t)) { name = el("input", "form-control"); name.type = "text"; name.placeholder = "Title (optional)"; name.setAttribute("aria-label", "Title, optional"); name.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); send(t, "end", name.value); } }); }
+        var name = null; if (isFile(withHttps(t))) { name = el("input", "form-control"); name.type = "text"; name.value = called(withHttps(t)); allAtFirst(name); name.placeholder = "Title (optional)"; name.setAttribute("aria-label", "Title, optional"); name.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); send(t, "end"); } }); } titled = { of: t, box: name };
         var tile = add(el("span", "ll-tile"), ic("link")), h = /^(?:https?:\/\/)?(?:www\.)?([^\/]*)/i.exec(t)[1];
-        find.append(add(el("div", "ll-found"), tile, add(el("div"), el("strong", "", "Link from " + h), el("p", "", "Enter adds it to the end" + (once() ? ", to play once" : ""))), name, where(function () { send(t, "next", name && name.value); }, function () { send(t, "end", name && name.value); })));
+        find.append(add(el("div", "ll-found"), tile, add(el("div"), el("strong", "", "Link from " + h), el("p", "", "Enter adds it to the end" + (once() ? ", to play once" : ""))), name, where(function () { send(t, "next"); }, function () { send(t, "end"); })));
       } else if (kind) add(find, hint("Press Enter to search YouTube for \u201C" + t + "\u201D"), library());
     }
     function library() { return can("seeplaylist") ? button("ll-pill", "Look in this channel\u2019s library", function () { search("library_search"); }) : null; }
-    function send(t, pos, title) {
-      var m = lists.is().adding && !title && lists.item(t.replace(/^(www\.|youtu\.be)/i, "https://$1")); if (m) { lists.add("", [m], { next: pos === "next", temp: once(), first: true }).one = "it"; return clear(); } // CyTube would refuse it as too quick
-      mine = performance.now(); $("#mediaurl").val(t.replace(/^(www\.|youtu\.be)/i, "https://$1")).trigger("keyup"); // this makes CyTube ask for a title where one can be given
+    var titled = null; // the title field below the one link that is typed in
+    function allAtFirst(n) { var first = false; n.addEventListener("focus", function () { first = true; n.select(); }); n.addEventListener("click", function () { if (first && n.selectionStart === n.selectionEnd) n.select(); first = false; }); } // go to it and type: that takes the place of what is there. A second click puts the cursor where one wants it
+    function called(u) { return lists.title(lists.item(u) || { type: "fi", id: u, key: "fi:" + u }); } // a file: the title this browser knows, or else its own name
+    function send(t, pos) {
+      var u = withHttps(t), title = isFile(u) ? titled && titled.of === t && titled.box && titled.box.value.trim() || called(u) : "", m = lists.is().adding && lists.item(u);
+      if (m) { lists.add("", [title ? Object.assign({}, m, { name: title }) : m], { next: pos === "next", temp: once(), first: true }).one = "it"; return clear(); } // CyTube would refuse it as too quick
+      mine = performance.now(); $("#mediaurl").val(u).trigger("keyup"); // this makes CyTube ask for a title where one can be given
       if (title) $("#addfromurl-title-val").val(title); id("queue_" + pos).click(); clear();
     }
     function search(by) { fill(find, hint("Searching\u2026")); id("library_query").value = text.value.trim(); id(by || "youtube_search").click(); }
@@ -2049,14 +2160,17 @@ var LAMPLIGHT_SETTINGS = {
       [["play", "Play now"], ["next", "Play next"], ["tmp", temp ? "Keep on the list" : "Play once, then remove"], ["delete", "Remove"]].forEach(function (x) { var b = one(".qbtn-" + x[0], li); if (b) { b.title = x[1]; b.setAttribute("aria-label", x[1]); } });
     }
     // only rows that changed are looked at again: a playlist can be thousands long
-    var due, shownAt, fresh = [], total = null;
+    var due, dueBy = 0, shownAt, fresh = [], total = null, rowsSeen = null;
+    function anew(li) { if (!li.llNew) { li.llNew = true; fresh.push(li); } }
     function later(list) {
-      list.forEach(function (x) { var li = x.target.id !== "queue" && x.target.closest("#queue > li"); if (li) { if (fresh.indexOf(li) < 0) fresh.push(li); } else { total = null; [].forEach.call(x.addedNodes, function (n) { if (n.nodeType === 1) fresh.push(n); }); } });
-      clearTimeout(due); due = setTimeout(tidy, 60);
+      list.forEach(function (x) { var li = x.target.id !== "queue" && x.target.closest("#queue > li"); if (li) anew(li); else { total = null; [].forEach.call(x.addedNodes, function (n) { if (n.nodeType === 1) anew(n); }); } });
+      soon1();
     }
-    function tidy() {
+    function soon1() { var t = performance.now(); if (!dueBy) dueBy = t + 500; clearTimeout(due); due = setTimeout(tidy, Math.max(0, Math.min(60, dueBy - t))); } // when things settle, but half a second at the most: thousands of rows can take their time
+    function told(own1) { if (!rowsSeen) return; var l = rowsSeen.takeRecords(); if (!own1) { if (l.length) later(l); } else { total = null; soon1(); } } // own1: what changed since the last time was put in and dressed here, so nobody has to look at it again
+    function tidy() { dueBy = 0;
       var on = one("#queue > .queue_active"), m = on && $(on).data("media");
-      fresh.splice(0).forEach(dress);
+      fresh.splice(0).forEach(function (li) { li.llNew = false; dress(li); });
       ground.light(); heading(); if (S.LISTS) saved.marks();
       if (on && on !== shownAt) { shownAt = on; toActive(); }
       who.textContent = m ? [($(on).attr("title") || "").replace(/^Added by: /, "Added by "), m.seconds ? long(m.seconds) : ""].filter(Boolean).join(" \u00B7 ") : "";
@@ -2401,8 +2515,8 @@ var LAMPLIGHT_SETTINGS = {
     }
     function begin() {
       fresh = [].slice.call(id("queue") ? id("queue").children : []); arrange(); tv(); open(panel.open); typed(); mirror(); show(panel.tab);
-      function watch(n, fn, o) { if (n) new MutationObserver(fn).observe(n, o); }
-      watch(id("queue"), later, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      function watch(n, fn, o) { if (!n) return null; var m = new MutationObserver(fn); m.observe(n, o); return m; }
+      rowsSeen = watch(id("queue"), later, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
       watch(id("voteskip"), mirror, { childList: true, characterData: true, subtree: true, attributes: true });
       watch(id("qlockbtn"), sync, { attributes: true, attributeFilter: ["class"] });
       watch(id("pollwrap"), heading, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
@@ -2415,7 +2529,7 @@ var LAMPLIGHT_SETTINGS = {
       if (id("pmbar") && window.ResizeObserver) new ResizeObserver(function () { document.body.style.setProperty("--pm", id("pmbar").offsetHeight + "px"); }).observe(id("pmbar"), { box: "border-box" });
       watch(id("queuefail"), function (r) { r.forEach(function (x) { [].forEach.call(x.addedNodes, function (n) { var a = n.nodeType === 1 && (n.matches(".alert") ? n : one(".alert", n)); if (a) { var c = $(a).clone(); c.find("button, strong, .label").remove(); c.find("a").before(" "); toast(c.text().replace(/\s+/g, " ").trim()); $(n).remove(); } }); }); }, { childList: true, subtree: true }); // "couldn't add that". Taken away, or CyTube would only count the next one
     }
-    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, sync: sync, mirror: mirror, unread: unread, open: open, show: show, invited: function (t) { saved.invited(t); }, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
+    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, dress: dress, told: told, sync: sync, mirror: mirror, unread: unread, open: open, show: show, invited: function (t) { saved.invited(t); }, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
   })();
 
   /* ===== the station: the room as a TV channel =====
@@ -2442,7 +2556,7 @@ var LAMPLIGHT_SETTINGS = {
     var line = [], cur = 0;
     function entry1(x) { var m = x.media || {}; return { uid: x.uid, key: m.type + ":" + m.id, by: String(x.queueby || ""), temp: !!x.temp, secs: +m.seconds || 0, title: String(m.title || "") }; }
     function at(uid) { for (var i = 0; i < line.length; i++) if (line[i].uid === uid) return i; return -1; }
-    function put(x, after1) { var i = after1 === "prepend" ? 0 : at(after1) + 1; line.splice(i || after1 === "prepend" ? i : line.length, 0, x); }
+    function put(x, after1) { if (after1 === "append") return void line.push(x); var i = after1 === "prepend" ? 0 : at(after1) + 1; line.splice(i || after1 === "prepend" ? i : line.length, 0, x); }
     function there() { var o = {}; line.forEach(function (q) { o[q.key] = 1; }); return o; }
     // which of these are still the station's: there, the same video, and still to be played once (somebody may have chosen to keep it)
     function still1(list) { var o = {}; line.forEach(function (q, i) { o[q.uid] = i; }); return list.filter(function (x) { var i = o[x.uid], q = line[i]; x.i = i; return !!q && q.key === x.key && q.temp; }); }
@@ -2505,15 +2619,16 @@ var LAMPLIGHT_SETTINGS = {
     function start() {
       var all = lists.names(), has1 = function (n) { return all.indexOf(n) >= 0; }; own.shows = (own.shows || []).filter(has1); own.ads = (own.ads || []).filter(has1); note1 = "";
       if (!able1() || me) return; if (down) { note1 = "This page isn\u2019t connected to the room right now."; return paint(); } if (!own.shows.length) { note1 = "Pick at least one list of shows."; return paint(); } if (lives() && !air.old) return paint();
-      keepOwn(); rest = null; dead = false; me = fresh({ shows: own.shows.slice(), ads: own.ads.slice(), every: own.every, many: own.many, order: own.order }); me.until = own.hours ? Date.now() + own.hours * 36e5 : 0; send1("started the station: " + what(me.cfg)); paint();
+      keepOwn(); forget(); rest = null; dead = false; me = fresh({ shows: own.shows.slice(), ads: own.ads.slice(), every: own.every, many: own.many, order: own.order }); me.until = own.hours ? Date.now() + own.hours * 36e5 : 0; send1("started the station: " + what(me.cfg)); paint();
     }
     function settle2() { // the room has heard me: long enough for a station I didn't know of to say so
       var m = me; clearTimeout(m.timer); m.timer = setTimeout(function () { if (me !== m || m.closing || !holds()) return; m.sure = true; keepOn(); paint(); tick(); }, rules.sure);
     }
     function stop(why) {
-      bye = typeof why === "string" ? why : ""; if (rest) { rest.quit = true; return paint(); } // said as soon as the room can hear it
+      bye = typeof why === "string" ? why : ""; if (rest) { rest.quit = true; keepQuit(); return paint(); } // said as soon as the room can hear it
       if (me && !me.sure) { me.closing = true; clearTimeout(me.timer); } send1("stopped the station"); paint();
     }
+    function keepQuit() { var k = record(); if (!k || k.page === rest.page || k.at <= rest.at) store(KEY + "_on", rest); } // this page may be loaded again before the room has heard of the Stop. A station that another tab started later stays as it is
     function unsent(all) { // chat wouldn't have these
       var t = all.map(function (w) { return w && parse(w.msg); }).filter(function (x) { return !!x && x.kind === "air"; }); if (!t.length) return; claiming = "";
       if (me && me.closing && holds()) { me.closing = false; note1 = "Chat didn\u2019t take the stop. Try again."; if (!me.sure) settle2(); } else if (me && !me.sure) lose(me.closing ? "" : "Chat didn\u2019t take the start. Try again."); else if (t.some(function (x) { return x.act === "stop"; })) note1 = "Chat didn\u2019t take the stop. Try again."; paint();
@@ -2651,7 +2766,7 @@ var LAMPLIGHT_SETTINGS = {
     /* ----- catching up: for the first seconds, and after a dropped connection, nothing here is sure. The knock for the wheel's list asks for the station as well:
        its page answers, and if it was stopped a moderator's page says so. CyTube also says the last 15 chat lines again. Only then is anything decided ----- */
     function wake() { catching = { at: performance.now(), heard: -1e9, asked: false }; }
-    function putBy(quit) { rest = asIs(); rest.at = Math.min(rest.at, beat); rest.quit = quit; lose("", true); }
+    function putBy(quit) { rest = asIs(); rest.at = Math.min(rest.at, beat); rest.quit = quit; lose("", true); if (quit) keepQuit(); }
     function cutOff() { // the line dropped: this page is no station any more. What it had is put by
       var quit = lineOf("stop"); down = true; rejoin = false; catching = null; claiming = ""; clearTimeout(speak); out = out.filter(function (w) { var x = parse(w.msg); return !x || x.kind !== "air"; });
       if (me && (me.sure || me.back) && !me.over) putBy(quit); else if (me) lose(quit || me.closing ? "" : "The connection dropped before the station was on. Start it again."); paint();
@@ -2663,12 +2778,13 @@ var LAMPLIGHT_SETTINGS = {
     }
     function record() { // the station this browser was before the page was loaded again
       var r = load(KEY + "_on", null); function obj(x) { return !!x && typeof x === "object"; } function texts(x) { return Array.isArray(x) ? x.filter(function (t) { return typeof t === "string"; }) : []; }
-      if (!obj(r) || !same(r.by, CLIENT.name) || !obj(r.cfg) || !Array.isArray(r.items) || !Array.isArray(r.plan) || !(r.at > 0)) return null; r.items = r.items.filter(obj); r.cfg = { shows: texts(r.cfg.shows), ads: texts(r.cfg.ads), every: has(MANY, r.cfg.every) ? r.cfg.every : 1, many: has(MANY, r.cfg.many) ? r.cfg.many : 2, order: r.cfg.order === "order" ? "order" : "mixed" }; return r;
+      if (!obj(r) || !same(r.by, CLIENT.name) || !obj(r.cfg) || !Array.isArray(r.items) || !Array.isArray(r.plan) || !(r.at > 0)) return null; r.items = r.items.filter(obj); r.cfg = { shows: texts(r.cfg.shows), ads: texts(r.cfg.ads), every: has(MANY, r.cfg.every) ? r.cfg.every : 1, many: has(MANY, r.cfg.many) ? r.cfg.many : 2, order: r.cfg.order === "order" ? "order" : "mixed" }; r.quit = r.quit === true; return r;
     }
     function found(list) { return list.map(function (x) { var i = at(x.uid), q = i >= 0 && line[i].key === x.key ? line[i] : line.filter(function (l) { return l.key === x.key && l.temp && same(l.by, CLIENT.name); })[0]; return { uid: q ? q.uid : x.uid, key: x.key, show: !!x.show, due: +x.due || 0 }; }); }
     function settled() {
       if (air && air.old && here(air.by) && !same(air.by, CLIENT.name) && canAsk() && !catching.asked) { catching.asked = true; catching.at = performance.now() - Math.max(0, rules.ask - 2500); return knock(); } // once more, to be sure
-      var flag = !!rest, r = rest || (named() ? record() : null); if (!flag) try { flag = sessionStorage.getItem("lamplight_" + KEY + "_tab") === "1"; } catch (e) { /* fine */ }
+      var flag = !!rest, r = rest, k = named() && (!r || r.quit) ? record() : null; if (!r || k && k.page !== r.page && k.at > r.at) r = k; // stopped here, but another tab has started a new one since
+      if (!flag) try { flag = sessionStorage.getItem("lamplight_" + KEY + "_tab") === "1"; } catch (e) { /* fine */ }
       catching = rest = null; rejoin = false; if (r && !me && !dead && able1()) goOn(r, flag);
       if (!me && air && air.old && (same(air.by, CLIENT.name) || here(air.by) && canAsk())) air.gone = Date.now(); // chat says it runs, but its page doesn't
       paint();
@@ -2678,7 +2794,8 @@ var LAMPLIGHT_SETTINGS = {
       function end1(why, tellThem) { forget(); note1 = why; sweep(items); if (tellThem) { bye = why; send1("stopped the station"); } }
       if (halted) return end1(halted.out ? "" : halted.by + " stopped the station while this page was away.");
       if (air && !was) { forget(); note1 = same(air.by, CLIENT.name) ? "" : air.by + " runs the station now."; return; }
-      if (r.quit) return end1("", true); if (r.until && Date.now() > r.until) return end1("It has run for as long as you asked.", true);
+      if (r.quit) { mine = Date.now() - r.at > rules.gap; if (mine) items = still1(r.items); return end1("", was || !mine); } // after that long the room has long given it up, and may have had another one
+      if (r.until && Date.now() > r.until) return end1("It has run for as long as you asked.", true);
       if (Date.now() - r.at > rules.gap) { forget(); air = shared = null; ended = true; return; }
       if (late.length && !still1(found(late)).length) return end1("Its videos were taken out of Up Next while this page was away, so the station stopped.", true);
       if (!items.length && !flag) return;
