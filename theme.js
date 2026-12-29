@@ -1,7 +1,7 @@
-/* LAMPLIGHT: a CyTube theme with a shared wheel, room modes and a picture over the video. Goes with theme.css.
+/* BASALT: a CyTube theme with a shared wheel, room modes and a picture over the video. Goes with theme.css.
 
    ==================== SETTINGS YOU CAN CHANGE ==================== */
-var LAMPLIGHT_SETTINGS = {
+var ROOM_THEME_SETTINGS = {
 
   // Who may do what. Use "everyone", "members" (people with an account) or "moderators".
   WHO_CAN_SPIN: "everyone",             // spin the wheel
@@ -90,12 +90,15 @@ var LAMPLIGHT_SETTINGS = {
   // starts it does the work, and when that person leaves, another moderator's page carries on. It needs LISTS. false = no tab.
   STATION: true
 };
+/* The theme's name, in this one place. Nothing that is saved or sent carries it, so another name changes nothing else. "old" are the labels earlier versions gave to what they
+   save and send: they are what connects this version with those, and with what people have saved, and must stay as they are */
+var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", page: "LAMPLIGHT", walks: "LAMPLIGHT_WALKS", database: "lamplight", browser: "lamplight_", message: "lamplight:" } };
 /* A channel can change any setting above without its own copy of this file: in Channel Settings, Edit, Javascript, write for example
-     window.LAMPLIGHT_CHANNEL = { SHOW_NOTICE: true, WHO_CAN_SPIN: "moderators" };
+     window.ROOM_THEME_CHANNEL = { SHOW_NOTICE: true, WHO_CAN_SPIN: "moderators" };
    Only names that exist above are taken, and only values of the right kind: anything else is as if it were not there. "false" and "7" in
    quotes are understood. A WHO_CAN_ setting that makes no sense means moderators. */
-(function (mine) {
-  var S = LAMPLIGHT_SETTINGS;
+(function (all) {
+  var S = ROOM_THEME_SETTINGS;
   function thing(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
   // a mode or a picture over the video: always with a name, and nothing but text in the places for text
   function entry(k, x) {
@@ -112,8 +115,8 @@ var LAMPLIGHT_SETTINGS = {
     if (thing(usual)) { if (!thing(v)) return undefined; set = {}; Object.keys(v).forEach(function (n) { if (/^\w+$/.test(n) && thing(v[n])) set[n] = entry(n, v[n]); }); return set; }
     return t === "string" || /^MOVING_/.test(k) && Array.isArray(v) ? v : undefined;
   }
-  if (thing(mine)) Object.keys(mine).forEach(function (k) { try { var v = Object.prototype.hasOwnProperty.call(S, k) ? right(k, mine[k]) : undefined; if (v !== undefined) S[k] = v; } catch (e) { /* as if it were not there */ } });
-})(window.LAMPLIGHT_CHANNEL);
+  all.filter(thing).forEach(function (mine) { Object.keys(mine).forEach(function (k) { try { var v = Object.prototype.hasOwnProperty.call(S, k) ? right(k, mine[k]) : undefined; if (v !== undefined) S[k] = v; } catch (e) { /* as if it were not there */ } }); });
+})([window[ROOM_THEME_NAMES.old.channel], window.ROOM_THEME_CHANNEL]); // a channel's settings under the earlier label keep working; where both say something, the new one counts
 /* ==================== END OF SETTINGS ====================
 
    How the room stays in step. There is no server of ours, so everything travels as ordinary chat sentences:
@@ -130,11 +133,11 @@ var LAMPLIGHT_SETTINGS = {
    and Ines's screen calls the spin off before it stops. */
 (function () {
   "use strict";
-  if (window.LAMPLIGHT) return;
+  if (window.ROOM_THEME || window[ROOM_THEME_NAMES.old.page]) return; // one copy in a page, also when the other is an earlier version
   // CyTube takes the script tag out of the page as soon as it has run, so its address has to be read now
   var FROM = (document.currentScript || document.querySelector('script[src*="theme.js"]') || {}).src || (document.getElementById("chanexternalcss") || {}).href || document.baseURI;
-  var S = LAMPLIGHT_SETTINGS, $ = window.jQuery, body = document.body, root = document.documentElement;
-  var WHEEL = "\uD83C\uDFA1", ROOM = "\uD83C\uDFA8", TV = "\uD83D\uDCFA", SEP = " \u2022 ", SECRET = "lamplight:", MAX = 100, LONGEST = 110;
+  var S = ROOM_THEME_SETTINGS, $ = window.jQuery, body = document.body, root = document.documentElement;
+  var WHEEL = "\uD83C\uDFA1", ROOM = "\uD83C\uDFA8", TV = "\uD83D\uDCFA", SEP = " \u2022 ", SECRET = ROOM_THEME_NAMES.old.message, MAX = 100, LONGEST = 110;
   var calm = window.matchMedia("(prefers-reduced-motion: reduce)"), ON = S.STATION && S.LISTS;
   var PAGE = ("000" + Math.floor(Math.random() * 1679616).toString(36)).slice(-4); // this page's own mark: one account can have two pages open
 
@@ -170,8 +173,16 @@ var LAMPLIGHT_SETTINGS = {
     return function () { return held !== null; };
   }
   function icon(n) { return el("i", "ll-i ll-i-" + n); }
-  function load(k, def) { try { var v = JSON.parse(localStorage.getItem("lamplight_" + k)); return v == null ? def : v; } catch (e) { return def; } }
-  function store(k, v) { try { localStorage.setItem("lamplight_" + k, JSON.stringify(v)); } catch (e) { /* private window */ } }
+  /* What this browser keeps has a label without a product name. Earlier versions know only their own label, and one may still be open in another tab, or come back: so everything
+     is written under both, theirs first, and read under theirs as long as it is there. That is the newer of the two whenever they differ: only an earlier version writes just one */
+  var MINE = "roomtheme_", THEIRS = ROOM_THEME_NAMES.old.browser;
+  function kept1(box, k) { var v = box.getItem(THEIRS + k); return v == null ? box.getItem(MINE + k) : v; }
+  function keep2(box, k, v) { [THEIRS, MINE].forEach(function (l) { if (v == null) box.removeItem(l + k); else box.setItem(l + k, v); }); }
+  function load(k, def, label) { try { var v = JSON.parse(label ? localStorage.getItem(label + k) : kept1(localStorage, k)); return v == null ? def : v; } catch (e) { return def; } }
+  function loadAll(k) { return $.extend({}, load(k, null, MINE), load(k, null)); } // settings that earlier versions know only in part: what they write lacks the rest, which is still under our label
+  function store(k, v) { try { keep2(localStorage, k, JSON.stringify(v)); } catch (e) { /* private window, or full: what is under their label counts */ } }
+  function tabLoad(k) { try { return sessionStorage.getItem(THEIRS + k); } catch (e) { return null; } } // for as long as this tab is open. Only under their label: both are always written, so what is left under ours alone was taken away by an earlier version
+  function tabStore(k, v) { try { keep2(sessionStorage, k, v); } catch (e) { /* fine */ } }
   function bare() { return Object.create(null); } // people's names are used as keys, and somebody may be called "constructor"
   function has(set, k) { return Object.prototype.hasOwnProperty.call(set, k); }
   function low(s) { return String(s).toLowerCase(); }
@@ -338,8 +349,8 @@ var LAMPLIGHT_SETTINGS = {
   }
 
   /* ===== one server time, one result ===== */
-  function randoms(seed) {
-    var h = 2166136261, i;
+  function randoms(seed, h) { // h: where it starts. The wheel's number must never change: earlier versions got to it from a word in front of the time, and everybody has to see the same winner
+    var i;
     for (i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
     return function () {
       h = (h + 0x6D2B79F5) | 0;
@@ -351,7 +362,7 @@ var LAMPLIGHT_SETTINGS = {
   var TAU = Math.PI * 2, WINDUP = 0.45, BACK = 0.14, RAMP = 0.06, DRAG = 1.9, SETTLE = 0.75;
   // Who wins and when the wheel stops. Nothing here depends on the look, so every screen agrees on both.
   function plan(time, n) {
-    var r = randoms("lamplight" + time), winner = Math.floor(r() * n), at = 0.1 + r() * 0.8;
+    var r = randoms(String(time), 2478653381), winner = Math.floor(r() * n), at = 0.1 + r() * 0.8;
     r(); // once chose the number of turns. Still drawn, so a screen with an older copy of this script stops at the same moment
     return { winner: winner, at: at, secs: Math.max(1.5, S.SPIN_SECONDS) + r() * 0.5 };
   }
@@ -617,7 +628,7 @@ var LAMPLIGHT_SETTINGS = {
   }
   // the next batch is timed from the last receipt, not from a chain of timers, which browsers slow right down in a hidden tab
   function receipt(text) {
-    var m = /^lamplight:(\w+:\d+)\//.exec(text);
+    var m = /^(\w+:\d+)\//.exec(unlabel(text));
     if (!m || !flying[m[1]]) return;
     usedAt = flying[m[1]].job.at = performance.now(); delete flying[m[1]];
     if (!Object.keys(flying).length) { clearTimeout(postTimer); postTimer = setTimeout(post, used < BATCH ? 0 : QUIET + 50); }
@@ -632,8 +643,11 @@ var LAMPLIGHT_SETTINGS = {
   // A private message never changes anything by itself. A list is taken only while I'm asking for one, and no private
   // message can make me ask.
   var parts = {};
+  // a message between copies of this script, without the label in front, under either label; null for anything else. What is sent still has the earlier one: a page can't tell which
+  // version another runs, and an earlier version would show the new label to people as an ordinary private message
+  function unlabel(text) { var l = [ROOM_THEME_NAMES.old.message, "roomtheme:"].filter(function (x) { return text.indexOf(x) === 0; })[0]; return l ? text.slice(l.length) : null; }
   function answerPart(from, text) {
-    var m = /^lamplight:(\w+):(\d+)\/(\d+):([A-Za-z0-9+/=]+)$/.exec(text);
+    var m = /^(\w+):(\d+)\/(\d+):([A-Za-z0-9+/=]+)$/.exec(unlabel(text));
     if (!m || !asking || +m[3] > 400 || +m[2] < 1 || +m[2] > +m[3]) return;
     var k = low(from) + ":" + m[1], p = parts[k] = parts[k] || { sure: m[1][0] === "s", got: [] }, now = performance.now();
     if (!p.got[m[2] - 1]) { // a real answer comes in at several parts a second; a trickle doesn't keep me waiting
@@ -740,11 +754,12 @@ var LAMPLIGHT_SETTINGS = {
   }
   var lost = bare(), stiff = bare(); // pictures, and pieces of the moving one, that didn't load on this screen: the menu says so
   function look4(key, src) { var i = new Image(); i.onload = function () { delete lost[key]; }; i.onerror = function () { lost[key] = 1; menus(); }; i.src = src; }
+  var middle = load("middle", false) === true; // whether the three last sat in the middle: kept in this browser, so it is still known while they are off
   function setLook(kind, key, at, keepOverlay, loose) { // loose: only hearsay
     function settled() { lookAt[kind] = at; if (!loose) firm[kind] = { key: look[kind], at: at }; }
     var c1 = shade(kind); if (c1) { look[kind] = key === c1.usual() ? "" : key; settled(); menus(); if (kind === "accent") wheel.repaint("colours"); return; }
     if (kind === "over") {
-      look.over = key = overKey(key); settled();
+      look.over = key = overKey(key); settled(); var four = /^(?:show|move)(mid)?$/.exec(key); if (four && middle !== !!four[1]) store("middle", middle = !!four[1]);
       var o = S.OVERLAYS[key];
       if (o && o.picture) look4(key, address(o.picture));
       moving.show(key, at);
@@ -891,7 +906,7 @@ var LAMPLIGHT_SETTINGS = {
       return new Promise(function (yes, no) {
         var tag = document.createElement("script"); tag.async = true; tag.src = address(o.walk + k + ".js");
         tag.onerror = function () { tag.remove(); no(new Error("walk: " + k)); };
-        tag.onload = function () { tag.remove(); try { var all = window.LAMPLIGHT_WALKS || {}, d = all[k]; if (!films[k]) films[k] = { slots: d.slots, poses: unpack(d.film, d.slots.length), rig: unpack(d.rig, 1)[0] }; delete all[k]; yes(films[k]); } catch (e) { no(e); } };
+        tag.onload = function () { tag.remove(); try { var both = [window.ROOM_THEME_WALKS || {}, window[ROOM_THEME_NAMES.old.walks] || {}], d = both[0][k] || both[1][k]; if (!films[k]) films[k] = { slots: d.slots, poses: unpack(d.film, d.slots.length), rig: unpack(d.rig, 1)[0] }; both.forEach(function (a) { delete a[k]; }); yes(films[k]); } catch (e) { no(e); } };
         document.head.append(tag);
       });
     }
@@ -1356,7 +1371,7 @@ var LAMPLIGHT_SETTINGS = {
         if (ac) mark = { ac: ac, at: performance.now(), time: ac.currentTime };
         setTimeout(function () { wheel.refresh(); }, 900);
       },
-      // for finding out why somebody hears nothing: LAMPLIGHT.sound.info()
+      // for finding out why somebody hears nothing: ROOM_THEME.sound.info()
       info: function () { return { wanted: !!prefs.sound, volume: prefs.volume, state: ac ? ac.state : "never started", running: on(), clock: ac ? +ac.currentTime.toFixed(2) : null, rate: ac ? ac.sampleRate : null, clicksMade: clicks, readyMade: !!taps, pressed: navigator.userActivation ? navigator.userActivation.hasBeenActive : "unknown", trouble: trouble }; },
       clack: function (slow) {
         if (!on()) return;
@@ -1510,7 +1525,7 @@ var LAMPLIGHT_SETTINGS = {
           c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fillStyle = g; c.fill();
           g = c.createLinearGradient(0, -R, 0, R); g.addColorStop(0, "rgba(255,255,255,.26)"); g.addColorStop(0.5, "rgba(255,255,255,.07)"); g.addColorStop(1, "rgba(255,255,255,.04)"); c.lineWidth = 1.5; c.strokeStyle = g; c.stroke();
           if (n) {
-            // lamplight on the slice at the pointer
+            // light on the slice at the pointer
             g = c.createRadialGradient(0, 0, R * 0.24, 0, 0, R * 0.93); g.addColorStop(0, "rgba(" + LAMP + ",0)"); g.addColorStop(1, "rgba(" + LAMP + ",.2)"); c.fillStyle = g;
             for (i = 0; i < n; i++) if (s.heat[i] > 0.02 && face > 0.01) { c.globalAlpha = s.heat[i] * face; c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * 0.925, i * seg + s.turn, (i + 1) * seg + s.turn); c.closePath(); c.fill(); }
             c.globalAlpha = 1;
@@ -1849,7 +1864,7 @@ var LAMPLIGHT_SETTINGS = {
       },
       repaint: function (why) { stale = why || true; paint(true); },
       refresh: function () {
-        $(".ll-open-wheel b").text(picks.length || "");
+        $(".ll-open-wheel b").text(picks.length || ""); $(".ll-open-wheel").attr("aria-label", "Wheel" + (picks.length ? ": " + count(picks.length, "pick") : ""));
         if (!open) return ahead();
         var e = shown(), n = picks.length + pending.length, busy = turning() && view === spin, can = may("WHO_CAN_SPIN"), edit = may("WHO_CAN_EDIT_THE_WHEEL"), done = view && view.done;
         var heard = sound.state(), stuck = heard === "blocked", say0 = stuck ? "Click for sound" : "Sound " + (prefs.sound ? (prefs.volume === "normal" ? "on" : prefs.volume) : "off");
@@ -1909,8 +1924,8 @@ var LAMPLIGHT_SETTINGS = {
   function onTab(v) { return cur() === v || stacked && v === "next"; }
   function seen(v) { return panel.open && onTab(v); }
   side.id = "ll-side"; deck.id = "ll-deck"; stage.id = "ll-stage"; side.setAttribute("aria-label", "Up Next and chat"); stage.append(el("p"));
-  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = typeof was.tab === "string" ? was.tab : "next"; panel.tv = !!was.tv; if (was.layout === "tabs") panel.layout = "tabs"; if (typeof was.low === "string") panel.low = was.low; if (was.split >= 0.25 && was.split <= 0.75) panel.split = +was.split; } })(load("panel", null));
-  try { ["panels", "grow"].forEach(function (k) { localStorage.removeItem("lamplight_" + k); }); } catch (e) { /* private window */ } // what the old layout kept
+  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = typeof was.tab === "string" ? was.tab : "next"; panel.tv = !!was.tv; if (was.layout === "tabs") panel.layout = "tabs"; if (typeof was.low === "string") panel.low = was.low; if (was.split >= 0.25 && was.split <= 0.75) panel.split = +was.split; } })(loadAll("panel"));
+  try { ["panels", "grow"].forEach(function (k) { localStorage.removeItem(THEIRS + k); }); } catch (e) { /* private window */ } // what the old layout kept
   function menus() { frame.sync(); }
   function heads() { frame.tidy(); }
 
@@ -1966,7 +1981,7 @@ var LAMPLIGHT_SETTINGS = {
   /* ===== connected folders: everything that can be decided without a screen, a clock or a network =====
      Nothing in here knows a site, reads the time or changes what it is given; it answers with something new. Tests: test/folders-core.js
 
-     A connected folder as it is saved beside the lists, in lamplight.sources:
+     A connected folder as it is saved beside the lists, in "sources" of our part of the database:
      { id: random key, list: name of the list, name, site, tried, ok: times, state, n: files in the folder, many: [gone, of] while the question about them waits, who: whose check is going on,
        files: { id of the file: [hash of its link, hash of its place and name, missing since] } }
      A file stays in "files" when somebody takes its video out of the list by hand, so that it isn't added again. */
@@ -1991,15 +2006,15 @@ var LAMPLIGHT_SETTINGS = {
     function ask(id, what, fields) { return JSON.stringify(Object.assign({ cytubeFolders: 1, to: "script", id: id, ask: what }, fields)); }
     function open(id, what, now) { return { id: id, ask: what, heard: now, parts: [], got: 0, first: null }; }
     /* A message that came in while the question "o" was open. null: it isn't for us, or nonsense that anybody may have sent. Otherwise
-       { open } to go on with, and with it perhaps progress: { now, of }, or done: the whole answer, or failed: one of the fixed words.
+       { open } to go on with, and with it perhaps progress: { now, of } and, while the folder is read, { found, dirs }, or done: the whole answer, or failed: one of the fixed words.
        playable(link) says whether CyTube can play it */
     function hear(o, text, now, playable) {
       var m, n, bad = { failed: "failed" }; if (!o || typeof text !== "string" || text.length > 600000 || text.slice(0, 19) !== '{"cytubeFolders":1,') return null;
       try { m = JSON.parse(text); } catch (e) { return null; } if (m.to !== "theme" || m.re !== o.id) return null;
       n = Object.assign({}, o, { heard: now });
-      if (m.ok === undefined) return whole(m.now, MOST) && whole(m.of, MOST) ? { open: n, progress: { now: m.now, of: m.of } } : null;
+      if (m.ok === undefined) { if (!whole(m.now, MOST) || !whole(m.of, MOST)) return null; var p = { now: m.now, of: m.of }; if (whole(m.found, MOST) && whole(m.dirs, MOST)) { p.found = m.found; p.dirs = m.dirs; } return { open: n, progress: p }; }
       if (m.ok !== true) return { failed: CODES.indexOf(m.code) >= 0 ? m.code : "failed" };
-      if (o.ask === "hello") return typeof m.script === "string" && typeof m.site === "string" && Array.isArray(m.knows) ? { done: { script: neat(m.script).slice(0, 60), site: neat(m.site).slice(0, 40), ready: m.ready === true, knows: m.knows.filter(function (k) { return typeof k === "string" && KEY.test(k); }).slice(0, 50) } } : bad;
+      if (o.ask === "hello") return typeof m.script === "string" && typeof m.site === "string" && Array.isArray(m.knows) ? { done: { script: neat(m.script).slice(0, 60), site: neat(m.site).slice(0, 40), ready: m.ready === true, box: m.box === 1, knows: m.knows.filter(function (k) { return typeof k === "string" && KEY.test(k); }).slice(0, 50) } } : bad;
       if (o.ask !== "connect" && o.ask !== "check") return { done: {} };
       if (!whole(m.total, MOST) || !whole(m.parts, MOST / PART) || m.parts !== Math.max(1, Math.ceil(m.total / PART)) || !whole(m.part, m.parts) || !m.part || typeof m.name !== "string" || typeof m.halt !== "string" || !Array.isArray(m.files)) return bad;
       if (o.first && (o.first.total !== m.total || o.first.name !== m.name || o.first.halt !== m.halt) || o.parts[m.part] || m.files.length !== (m.part < m.parts ? PART : m.total - PART * (m.parts - 1))) return bad;
@@ -2088,18 +2103,18 @@ var LAMPLIGHT_SETTINGS = {
     // The list of a folder is gone and another one takes over. Is it the old one under another name, the folder goes on where it was; otherwise it starts afresh there
     function moveTo(s, list, items, key) { var h = bare(), k = Object.keys(s.files); items.forEach(function (u) { if (typeof u === "string") h[hash(key(u))] = true; }); return Object.assign({}, s, { list: list, files: k.some(function (i) { return h[s.files[i][0]]; }) ? s.files : {} }); }
 
-    return { CODES: CODES, hash: hash, order: order, ask: ask, open: open, hear: hear, silent: silent, read: read, put: put, drop: drop, make: make, moveList: moveList, dropList: dropList, orphans: orphans, due: due, held: held, claim: claim, unclaim: unclaim, missed: missed, merge: merge, missing: missing, clear: clear, sameFolder: sameFolder, moveTo: moveTo, spot: spotOf };
+    return { CODES: CODES, plain: plain, hash: hash, order: order, ask: ask, open: open, hear: hear, silent: silent, read: read, put: put, drop: drop, make: make, moveList: moveList, dropList: dropList, orphans: orphans, due: due, held: held, claim: claim, unclaim: unclaim, missed: missed, merge: merge, missing: missing, clear: clear, sameFolder: sameFolder, moveTo: moveTo, spot: spotOf };
   })();
 
   /* ===== saved lists: a database of links that belongs to the person, not to the room =====
      The same one the "saved playlists" userscript keeps (a Google Apps Script): { version, playlists: { name: { savedAt, items: [link] } }, sync: { rev } }.
      Its address is private: whoever has it can read the lists. It stays in this browser and goes to nobody but that address: never into chat, messages, or anything shown on the page.
      Beside the playlists there is one part of ours, which the userscript and older versions of this theme carry along without knowing it:
-       lamplight: { v: 1, folders: [{ id, name, lists: [names] }], titles: { link: title }, sources: [connected folders, see foldersCore] }
+       (ROOM_THEME_NAMES.old.database): { v: 1, folders: [{ id, name, lists: [names] }], titles: { link: title }, sources: [connected folders, see foldersCore], bumps: [{ of: "list" or "group", is: its name or id, from: the list one is played from, "" for nothing }] }
      A list is in one folder at most. Titles are those of files that people typed. A list's own entry never gets anything new: the userscript writes it anew as { savedAt, items } */
   var lists = (function () {
     var room = CHANNEL.name || "", KEY = "lists_" + room, conn = null, theirs = false, doc = null, readAt = 0, wrote = { rev: 0, at: -1e9 }, busy = "", bad = "", reading = null, subs = [], seen = {}, wanted = {}, titles = load("titles", {}), asked = 0, tried = false, trying = false, other = null, rules = { wait: 30000, first: 120000 + Math.random() * 480000, again: 1800000 };
-    var OURS = "lamplight", F = [], inF = bare(), shared = bare(), plain = false, unproven = null, turn1 = 0;
+    var OURS = ROOM_THEME_NAMES.old.database, F = [], inF = bare(), shared = bare(), plain = false, unproven = null, turn1 = 0;
     if (!titles || typeof titles !== "object") titles = {};
     function tell(what) { subs.forEach(function (f) { f(what); }); }
 
@@ -2122,15 +2137,15 @@ var LAMPLIGHT_SETTINGS = {
     }
     /* ----- an invite link: this channel's address with the database's address behind the #, a part browsers send to no server. The key is never in it.
        Logging in leaves the page and comes back without that part, so until it is answered the invitation waits in this tab */
-    var INVITED = "lamplight_invite_" + room, invitation = null;
+    var INVITED = "invite_" + room, invitation = null;
     function invite() { return conn ? location.origin + location.pathname + "#lists=" + encodeURIComponent(conn.baseUrl + "?db=" + encodeURIComponent(conn.dbId)) + (named() ? "&from=" + encodeURIComponent(CLIENT.name) : "") : ""; }
     function invited(t) { // nothing but a Google script with a database id is taken from a link
       var q, u, from1; if (!t || t.length > 2000) return null; try { q = new URLSearchParams(t); u = new URL(q.get("lists")); } catch (e) { return null; }
       from1 = q.get("from") || ""; u = whole1({ baseUrl: u.href, dbId: u.searchParams.get("db") }); return u && { to: u, from: /^[\w\-\u00c0-\u017f]{1,20}$/.test(from1) ? from1 : "", same: !!conn && conn.baseUrl === u.baseUrl && conn.dbId === u.dbId };
     }
-    function hold(t) { try { if (t) sessionStorage.setItem(INVITED, t); else sessionStorage.removeItem(INVITED); } catch (e) { /* fine */ } }
+    function hold(t) { tabStore(INVITED, t || null); }
     function asked1(t) { // the invitation that waits for an answer, if there is one
-      if (invited(t)) hold(t); else try { t = sessionStorage.getItem(INVITED); } catch (e) { t = ""; }
+      if (invited(t)) hold(t); else t = tabLoad(INVITED) || "";
       invitation = invited(t); if (!invitation || invitation.same) hold(""); return invitation && { from: invitation.from, same: invitation.same, other: !!conn };
     }
     function answer(yes) { // what is connected now stays until the new one has answered
@@ -2164,7 +2179,8 @@ var LAMPLIGHT_SETTINGS = {
       var p = reading = call(c).then(sound1).then(function (d) { if (conn !== c) return; reading = null; busy = ""; if (doc && rev(d) < wrote.rev && Date.now() - wrote.at < 30000) { readAt = Date.now(); bad = ""; return tell("doc"); } var no = judge(d); take(d); if (no === "asked") tell("plain"); }).catch(function (e) { if (conn === c) { reading = null; busy = ""; bad = e.message; tell("doc"); } throw e; });
       return p;
     }
-    function fresh() { if (conn && !reading && Date.now() - readAt > 60000) pull().catch(function () {}); }
+    function old() { return !!conn && Date.now() - readAt > 60000; }
+    function fresh() { if (old() && !reading) pull().catch(function () {}); }
     /* The whole database is written at once, so: read the newest, make the one change in it, write. When somebody else was first, make the change again in theirs.
        change(playlists, the whole of it) answers nothing when it is done, or a reason not to write, which is handed back. folders: the person asked for something with folders. */
     function write(change, folders, sent) { // sent: see posting
@@ -2211,7 +2227,27 @@ var LAMPLIGHT_SETTINGS = {
         if (ids[k]) ids[k].lists = ids[k].lists.concat(l); else out.push(ids[k] = Object.assign({}, f, { lists: l }));
       }); return out;
     }
-    function clean(d) { if (kind1(d) === "ok") d[OURS] = Object.assign({}, d[OURS], { folders: rawFolders(d) }); }
+    function clean(d) { if (kind1(d) !== "ok") return; d[OURS] = Object.assign({}, d[OURS], { folders: rawFolders(d) }); if (has(d[OURS], "bumps")) putBumps(d, rawBumps(d)); }
+    /* ----- before each video of a list, or of all lists in a group, the Station plays one from another list. A list's own setting counts before its group's, also when it says "nothing" ----- */
+    var bumpL = bare(), bumpG = bare();
+    function rawBumps(d) { // what can be read of them, without lists and groups that are gone
+      var o = kind1(d) === "ok" && d[OURS].bumps, f = Array.isArray(o) ? rawFolders(d) : [], got = bare(); if (!Array.isArray(o)) return [];
+      return o.filter(function (b) {
+        if (!b || typeof b !== "object" || b.of !== "list" && b.of !== "group" || typeof b.is !== "string" || typeof b.from !== "string") return false; var k = b.of + " " + b.is;
+        if (got[k] || (b.of === "list" ? !has(d.playlists, b.is) : !find1(f, b.is)) || (b.from ? !has(d.playlists, b.from) : b.of !== "list")) return false; return got[k] = true;
+      });
+    }
+    function putBumps(d, all) { if (all.length) d[OURS].bumps = all; else delete d[OURS].bumps; }
+    function setBump(of, is, from) { // from: a list, "" for nothing, null for no setting of its own
+      return write(function (P, d) {
+        var k = kind1(d), all, was; if (k === "newer") return { newer: true }; if (of === "list" ? !has(P, is) : !find1(rawFolders(d), is)) return { gone: true }; if (from && !has(P, from)) return { gone: true };
+        all = rawBumps(d); was = JSON.stringify(all); all = all.filter(function (b) { return b.of !== of || b.is !== is; }); if (from !== null) all.push({ of: of, is: is, from: from }); if (JSON.stringify(all) === was) return "done";
+        d[OURS] = Object.assign({}, k === "ok" ? d[OURS] : kept(d), { v: 1, folders: rawFolders(d) }); putBumps(d, all);
+      }, true).then(function (r) { return r === "done" ? null : r; });
+    }
+    function bumpSet(of, is) { var b = (of === "list" ? bumpL : bumpG)[is]; return b === undefined ? null : b; }
+    function bumpOf(n) { var b = bumpL[n], f = inF[n]; if (b === undefined) b = f && bumpG[f.id] || ""; return b !== n ? b : ""; }
+    function bumped(n) { var f = inF[n]; return !!f && bumpG[f.id] === n; } // the list its own group plays one from: it isn't one of the group's shows
     function neat(t) { t = typeof t === "string" ? t.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim() : ""; return t.length > 100 ? t.slice(0, 97) + "..." : t; } // as long as CyTube lets a title be, and cut its way
     var ROOM = 60000; // all titles with their links, in characters
     function spread(d) { // titles of files that this browser knows better than the file's own name, for a write that somebody asked for anyway. A title that is there stays, unless it was typed here
@@ -2254,7 +2290,7 @@ var LAMPLIGHT_SETTINGS = {
         if (!add1.length) return "done"; set1(P, name, Object.assign({}, p, { savedAt: Date.now(), items: (p && Array.isArray(p.items) ? p.items : []).concat(add1) }));
       }).then(function (r) { return r === "done" ? null : r; });
     }
-    function rename(a, b) { return write(function (P, d) { if (!has(P, a)) return has(P, b) ? "done" : { gone: true }; if (has(P, b)) return { taken: true }; set1(P, b, P[a]); delete P[a]; if (kind1(d) === "ok") d[OURS].folders.forEach(function (f) { f.lists = f.lists.map(function (n) { return n === a ? b : n; }); }); if (sources1(d).length) putSources(d, C.moveList(sources1(d), a, b)); }).then(function (r) { return r === "done" ? null : r; }); }
+    function rename(a, b) { return write(function (P, d) { if (!has(P, a)) return has(P, b) ? "done" : { gone: true }; if (has(P, b)) return { taken: true }; set1(P, b, P[a]); delete P[a]; if (kind1(d) === "ok") d[OURS].folders.forEach(function (f) { f.lists = f.lists.map(function (n) { return n === a ? b : n; }); }); if (kind1(d) === "ok" && Array.isArray(d[OURS].bumps)) d[OURS].bumps = d[OURS].bumps.map(function (x) { return !x || typeof x !== "object" ? x : Object.assign({}, x, x.of === "list" && x.is === a ? { is: b } : null, x.from === a ? { from: b } : null); }); if (sources1(d).length) putSources(d, C.moveList(sources1(d), a, b)); }).then(function (r) { return r === "done" ? null : r; }); }
     function remove(a, was) { // its folders are disconnected in the same write
       var keys = []; return write(function (P, d) { if (!has(P, a)) return "done"; if (sig(P[a]) !== was) return { there: links(P[a]).length, sig: sig(P[a]), changed: true }; delete P[a]; keys = C.read(sources1(d)).filter(function (s) { return s.list === a; }).map(function (s) { return s.id; }); if (keys.length) putSources(d, C.dropList(sources1(d), a)); }).then(function (r) { if (!r || r === "done") keys.forEach(function (k) { ask1("forget", { key: k }); }); return r === "done" ? null : r; });
     }
@@ -2262,8 +2298,8 @@ var LAMPLIGHT_SETTINGS = {
     /* ----- connected folders -----
        A folder on some site whose videos go into a list and stay up to date. This page knows no site: a userscript of the person does, such as CyTube GoFile Pro. The two talk through messages on this page,
        which any other code on it can read and write as well. So the real folder and the script's token are in none of them, a folder is known by a random key, and every answer is read as a stranger's (foldersCore.hear).
-       What is known about a folder is in lamplight.sources, beside the lists. An error, half an answer or a silence never marks a video as missing: only a whole answer reaches foldersCore.merge */
-    var C = foldersCore, talks = bare(), script = null, knows = bare(), src = [], lostIn = bare(), temp1 = false, helloT, hellos = 0, askedFor = "", dayT, gaveUp = false, atWork = false, recent = null;
+       What is known about a folder is in our part of the database, beside the lists. An error, half an answer or a silence never marks a video as missing: only a whole answer reaches foldersCore.merge */
+    var C = foldersCore, talks = bare(), script = null, knows = bare(), src = [], lostIn = bare(), temp1 = false, helloT, hellos = 0, askedFor = "", dayT, gaveUp = false, atWork = false, recent = null, reads = null; // reads: how far the check goes that this page is making: { id, now, of, found, dirs, stop }
     function newKey() { return [].map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
     function key1(u) { var m = item(u); return m ? m.key : u; }
     function playable(u) { var m = item(u); return !!m && !!m.key; }
@@ -2298,12 +2334,12 @@ var LAMPLIGHT_SETTINGS = {
     function sorted2() { // what the screens ask for again and again, worked out once for every new copy
       src = C.read(sources1(doc)); lostIn = bare(); var had = bare();
       src.forEach(function (s) { if (had[s.list] || !has(doc.playlists, s.list)) return; had[s.list] = 1; C.missing(src, s.list, links(doc.playlists[s.list]), key1).forEach(function (u) { (lostIn[s.list] = lostIn[s.list] || bare())[key1(u)] = C.hash(key1(u)); }); });
-      if (src.map(function (s) { return s.id; }).join() !== askedFor && (script || src.length)) hello();
+      if (src.map(function (s) { return s.id; }).join() !== askedFor && (script || src.length)) hello(); if (!swept) setTimeout(sweepMarks, 0);
     }
     function view(s) { // one folder, for the screens
       var now1 = Date.now(), g = lostIn[s.list], h = bare(), n = 0, all = 0; if (g) Object.keys(g).forEach(function (k) { h[g[k]] = 1; }); Object.keys(s.files).forEach(function (i) { var f = s.files[i]; if (!f[2]) all++; else if (h[f[0]]) n++; });
       var many = s.state === "many" && Array.isArray(s.many) && +s.many[0] > 0 && +s.many[1] > 0 ? [+s.many[0], +s.many[1]] : null, busy1 = C.held(s, now1);
-      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: +s.tried || 0, ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !busy1 && !many && s.state !== "ok" && !(s.ok >= s.tried), mine: !!knows[s.id], slow: s.state === "slow-down" && now1 - s.tried < 600000 };
+      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: +s.tried || 0, ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !busy1 && !many && s.state !== "ok" && !(s.ok >= s.tried) && !(s.state === "no-token" && knows[s.id] && script && script.ready), mine: !!knows[s.id], slow: s.state === "slow-down" && now1 - s.tried < 600000 };
     }
     function sources(name) { return src.filter(function (s) { return s.list === name; }).map(view); }
     function orphans() { return doc ? src.filter(function (s) { return !has(doc.playlists, s.list); }).map(view) : []; }
@@ -2332,7 +2368,7 @@ var LAMPLIGHT_SETTINGS = {
     }
     /* Checks folders, one after another. First they are claimed in the lists, in one write: the database refuses the second of two writers, who then finds them claimed. only: the key of the one somebody pressed "Check now" for */
     function check1(only, sure) {
-      var T = newKey().slice(0, 12), now1 = Date.now(), mine = [], why = "", was1 = null; if (atWork) return Promise.resolve({ failed: "busy" }); atWork = true;
+      var T = newKey().slice(0, 12), now1 = Date.now(), mine = [], why = "", was1 = null, let1; if (atWork) return Promise.resolve({ failed: "busy" }); atWork = true; let1 = marked(T);
       return write(function (P, d) {
         var raw = sources1(d), all = C.read(raw), ids = all.filter(function (s) { return knows[s.id] && has(P, s.list); }).map(function (s) { return s.id; }), c = all.filter(function (s) { return s.state === "checking" && s.who === T && ids.indexOf(s.id) >= 0; }), s;
         if (c.length) { mine = c.map(function (s) { return s.id; }); return "done"; } /* it had arrived after all */ c = C.claim(raw, now1, ids, only, T); mine = c.ids; was1 = only ? find2(d, only) : null;
@@ -2342,9 +2378,23 @@ var LAMPLIGHT_SETTINGS = {
         return (function next() {
           var k = left1.shift(); if (!k) return settle(mine, got, T, { sure: sure }).then(function (r) { if (only && !got[only].done) r.failed = got[only].failed; if (only && got[only].done) r.halt = got[only].done.halt; return r; });
           if (stop1) { got[k] = { failed: stop1 }; return next(); }
-          return ask1("check", { key: k, by: only ? "hand" : "itself" }).then(function (r) { got[k] = r; if (only && (r.failed === "enough" || r.failed === "too-soon")) r.was = was1; if (r.done && only) recent = { id: k, T: T, a: r, at: Date.now() }; if (r.failed === "slow-down" || r.done && r.done.halt === "slow-down") stop1 = "slow-down"; else if (r.failed === "silent") stop1 = "stopped"; return next(); }); // the first "slow down" ends it for all of them
+          var rd = reads = { id: k, now: 0, of: 0 }; tell("reads");
+          return ask1("check", { key: k, by: only ? "hand" : "itself" }, function (p) { if (reads === rd) { Object.assign(rd, p); tell("reads"); } }).then(function (r) { reads = null; got[k] = r; if (only && (["enough", "too-soon", "no"].indexOf(r.failed) >= 0 || rd.stop && r.failed === "stopped")) r.was = was1; if (rd.stop && r.failed === "stopped") stop1 = "stopped"; /* "no": the person left the login */ if (r.done && only) recent = { id: k, T: T, a: r, at: Date.now() }; if (r.failed === "slow-down" || r.done && r.done.halt === "slow-down") stop1 = "slow-down"; else if (r.failed === "silent") stop1 = "stopped"; return next(); }); // the first "slow down" ends it for all of them
         })();
-      }).then(function (r) { atWork = false; return r; }, function (e) { atWork = false; throw e; });
+      }).then(function (r) { atWork = false; let1(true); return r; }, function (e) { atWork = false; let1(false); throw e; });
+    }
+    /* Every check has a mark in this browser and holds a lock of that name as long as its page is there. A mark without its lock belongs to a page that was closed or reloaded midway:
+       then the folders it had claimed are given free, or everybody would see "Checking" for an hour */
+    var MARKS = KEY + "_checks", LOCK = "roomtheme_check_";
+    function marks1(T, v) { var o = load(MARKS, null), k; if (!C.plain(o)) o = {}; if (v) o[T] = v; else delete o[T]; for (k in o) if (!(Date.now() - o[k] < 36e5)) delete o[k]; store(MARKS, Object.keys(o).length ? o : null); }
+    function marked(T) { var L = navigator.locks, end = null, over = false; marks1(T, Date.now()); if (L && L.request) L.request(LOCK + T, function () { return new Promise(function (go) { end = go; if (over) go(); }); }).catch(function () {}); return function (done) { over = true; if (end) end(); if (done) marks1(T); }; }
+    var swept = false; function sweepMarks() {
+      var L = navigator.locks, o = load(MARKS, null); if (swept || !doc) return; swept = true; if (!C.plain(o) || !L || !L.query) return;
+      L.query().then(function (q) {
+        var on = (q.held || []).concat(q.pending || []).map(function (l) { return l.name; }); return Object.keys(o).filter(function (T) { return on.indexOf(LOCK + T) < 0; }).reduce(function (p, T) {
+          return p.then(function () { var ids = src.filter(function (s) { return s.state === "checking" && s.who === T; }).map(function (s) { return s.id; }); return ids.length ? settle(ids, bare(), T) : null; }).then(function () { marks1(T); });
+        }, Promise.resolve());
+      }).catch(function () {});
     }
     function checkNow(k) { // an answer that was read but couldn't be written down a moment ago is still here: the site isn't asked for it again
       var x = recent, s = find2(doc, k), g = bare(); if (atWork || !x || x.id !== k || !s || s.state !== "checking" || s.who !== x.T || Date.now() - x.at > 600000) return check1(k); g[k] = x.a; return settle([k], g, x.T);
@@ -2356,17 +2406,25 @@ var LAMPLIGHT_SETTINGS = {
     function daily() {
       if (!conn || !script || !script.ready || gaveUp || atWork || doc && !src.length) return Promise.resolve();
       function run() { return pull().then(hello1).then(function () { var ids = Object.keys(knows); if (!script || !ids.length || !C.claim(sources1(doc), Date.now(), ids.filter(function (k) { var s = find2(doc, k); return s && has(doc.playlists, s.list); })).ids.length) return; return check1().catch(function () { gaveUp = true; }); }, function () {}); }
-      var L = navigator.locks; return L && L.request ? L.request("lamplight_folders_" + room, { ifAvailable: true }, function (l) { return l ? run() : null; }) : run();
+      var L = navigator.locks; function one(label, then) { return L.request(label + "folders_" + room, { ifAvailable: true }, function (l) { return l ? then() : null; }); } return L && L.request ? one(MINE, function () { return one(THEIRS, run); }) : run(); // theirs as well, so an earlier version in another tab doesn't check at the same time
     }
     function wait1(ms) { clearTimeout(dayT); dayT = setTimeout(function () { function on1() { wait1(rules.again); } daily().then(on1, on1); }, ms); }
 
-    /* Connecting. The script asks the person itself and answers with the videos. Then the folder is written down without any of them and read back: only if the database has kept it do the videos go in.
-       Answers { failed: word }, { id, answer } or, from joined, { lost: true } when the database doesn't keep our part, { gone: true }, or what went in */
-    function join1(name, link, step1) {
-      var k = newKey(); note(k, { at: Date.now() }); return ask1("connect", { key: k, folder: link.trim().slice(0, 300) }, step1).then(function (r) {
-        if (!r.done) { refused1(k, r.failed); return r; } if (src.some(function (s) { return s.list === name && s.name === (r.done.name || s.name) && C.sameFolder(s, r.done.files); })) { unlook(k); return { failed: "twice" }; } return { id: k, answer: r.done };
-      });
+    /* Connecting. The script asks the person itself, in its own box: for the address, for a login, and for a yes to many links. No address ever passes through this page. It answers with the videos, all with their links, or with nothing.
+       way: "new" for a new list, "list" for one that is there, "again" for a folder that this browser may not check yet, which is s0. When the folder turns out to be the wrong one, the same box says so and asks once more.
+       Answers { failed: word } or { id, answer }. Then the folder is written down, and endBox closes the box, whatever came of it */
+    function fetch1(way, s0) {
+      var was = "", name = ""; return (function go() {
+        var k = s0 ? s0.id : newKey(); if (!s0) note(k, { at: Date.now() });
+        return ask1("connect", { key: k, way: way, was: was, name: name }).then(function (r) {
+          if (r.done && r.done.halt) r = { failed: r.done.halt }; if (!r.done) { if (!s0) refused1(k, r.failed); return r; }
+          var s = s0 ? find2(doc, k) : src.filter(function (x) { return has(doc.playlists, x.list) && x.name === (r.done.name || x.name) && C.sameFolder(x, r.done.files); })[0];
+          if (!s0 && s) { unlook(k); was = "already"; name = s.list; return go(); } if (s0 && !s) return { failed: "gone", id: k };
+          if (s0 && !C.sameFolder(s, r.done.files)) { ask1("forget", { key: k }); was = "other"; name = neat(s.name); return go(); } return { id: k, answer: r.done };
+        });
+      })();
     }
+    function endBox(k) { if (k) ask1("end", { key: k }); }
     function joined(name, k, a, off) { // whoever asks gives the key up (unlook) when it comes to nothing. off: as in start1
       var c = conn, T = Date.now(), n = 0; function half1(e) { e.half = true; throw e; }
       return write(function (P, d) { var s = find2(d, k); if (s) { T = s.tried; return "done"; } if (off()) return { off: true }; if (!has(P, name)) return { gone: true }; if (!putSources(d, C.put(sources1(d), C.make(k, name, a.name || "Folder", script ? script.site : "", T)))) return { newer: true }; }, true, posting(k)).then(function (r) {
@@ -2404,11 +2462,6 @@ var LAMPLIGHT_SETTINGS = {
     }
     function refused1(k, why) { if (why === "no") note(k, null); else unlook(k); } // after a "No" the script has kept nothing
     function unlook(k) { var n = notes()[k]; if (!n) return; n.up = 1; note(k, n); if (n.db && n.db === at1()) pull().catch(tidy); else tidy(); }
-    function look1(link, step1) {
-      var k = newKey(); note(k, { at: Date.now() }); return ask1("connect", { key: k, folder: link.trim().slice(0, 300) }, step1).then(function (r) {
-        var why = !r.done ? r.failed : r.done.halt && r.done.files.length && !r.done.files.some(function (f) { return f.link; }) ? r.done.halt : ""; if (why) { refused1(k, why); return { failed: why }; } return { id: k, answer: r.done }; // stopped before the first link: there is nothing to make a list of
-      });
-    }
     function taken1(P, name) { return Object.keys(P).some(function (n) { return same(n, name); }); }
     // off(): the person has gone back on it, or is connected to another database. Answers { list }, or { taken }, { newer }, { off }, { unsure } or { lost } when the database doesn't keep our part. With all of those nothing was made
     function start1(name, k, a, off) {
@@ -2426,13 +2479,12 @@ var LAMPLIGHT_SETTINGS = {
         }, true, posting(k)).then(function (r) { if (r && r !== "done") return r; proven(false); knows[k] = true; note(k, null); hello(); return { list: at }; }, function (e) { e.open = open1(k); throw e; });
       });
     }
-    function allow1(k, link, step1, off) { // another browser, or another person with the script: is it really the same folder?
+    function allow1(k, off) { // another browser, or another person with the script: is it really the same folder?
       return hello1().then(function () { // may this browser check it already, since another tab was allowed to? Then that permission is not ours to give back
-        var had = !!knows[k]; function back1() { if (!had) { delete knows[k]; ask1("forget", { key: k }).then(hello); } return { failed: "stopped" }; } if (off()) return { failed: "stopped" };
-        return ask1("connect", { key: k, folder: link.trim().slice(0, 300) }, step1).then(function (r) {
-          if (!r.done) return r; var s = src.filter(function (x) { return x.id === k; })[0], g = bare(); if (!s || !C.sameFolder(s, r.done.files)) { ask1("forget", { key: k }); return { failed: off() ? "stopped" : s ? "other" : "gone" }; }
-          if (off()) return back1(); knows[k] = true; hello(); g[k] = r; recent = { id: k, T: 0, a: r, at: Date.now() };
-          return settle([k], g, 0, { any: true }).then(function (x) { return off() ? back1() : x; }, function (e) { if (off()) return back1(); throw e; }); // gone back on while it was being written down
+        var had = !!knows[k], s0 = find2(doc, k); function back1(r) { if (!had) { delete knows[k]; ask1("forget", { key: k }).then(hello); } return r || { failed: "stopped" }; } if (!s0) return { failed: "gone" };
+        return fetch1("again", s0).then(function (r) {
+          if (!r.id) return r; if (off()) return Object.assign(back1(), { id: k }); if (r.failed) return back1(r); var g = bare(), a = { done: r.answer }; knows[k] = true; hello(); g[k] = a; recent = { id: k, T: 0, a: a, at: Date.now() };
+          return settle([k], g, 0, { any: true }).then(function (x) { x = off() ? back1() : x; x.id = k; return x; }, function (e) { endBox(k); if (off()) return back1(); throw e; });
         });
       });
     }
@@ -2448,7 +2500,7 @@ var LAMPLIGHT_SETTINGS = {
       if (has(seen, url)) return seen[url]; var m = null; try { var p = /^https?:\/\/(www\.)?cytu\.be\//i.test(url) ? null : parseMediaLink(url); /* what the userscript saves for a video without a link */ if (p && p.type && p.id) m = { url: url, type: p.type, id: String(p.id), key: p.type + ":" + p.id }; } catch (e) { m = null; } if (++parsed > 20000) { seen = {}; parsed = 0; } return seen[url] = m;
     }
     var parsed = 0; function index() {
-      F = rawFolders(doc).map(function (f) { return { id: fid(f), name: f.name.trim(), lists: sorted(f.lists.slice()) }; }).sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }); }); inF = bare(); F.forEach(function (f) { f.lists.forEach(function (n) { inF[n] = f; }); });
+      F = rawFolders(doc).map(function (f) { return { id: fid(f), name: f.name.trim(), lists: sorted(f.lists.slice()) }; }).sort(function (a, b) { return a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }); }); inF = bare(); F.forEach(function (f) { f.lists.forEach(function (n) { inF[n] = f; }); }); bumpL = bare(); bumpG = bare(); rawBumps(doc).forEach(function (b) { (b.of === "list" ? bumpL : bumpG)[b.is] = b.from; });
       var T = kind1(doc) === "ok" && doc[OURS].titles; shared = bare(); if (T && typeof T === "object") Object.keys(T).forEach(function (u) { var m = item(u); if (m && m.type === "fi" && good(m, T[u])) shared[m.key] = neat(T[u]); });
       sorted2();
       wanted = {}; Object.keys(doc.playlists).forEach(function (n) { links(doc.playlists[n]).forEach(function (u) { var m = item(u); if (m) wanted[m.key] = 1; }); }); Object.keys(queued()).forEach(function (k) { learn(queued.media[k]); }); }
@@ -2473,7 +2525,8 @@ var LAMPLIGHT_SETTINGS = {
     function pace() { return spare > 0 ? 260 : (mod() ? 540 : 1060) + slow; }
     function allowed(next) { return hasPermission("playlistadd") && (!next || hasPermission("playlistnext")); }
     function add(name, all, o) { // o: next, temp, quiet. Answers with the job, which goes on by itself
-      var here = queued(), now1 = document.querySelector("#queue > .queue_active"), on = now1 && $(now1).data("media"), had = {}, j = { name: name, next: !!o.next, temp: !!o.temp, quiet: !!o.quiet, left: [], had: 0, done: 0, lost: [], uids: [], n: bare(), got: [], back: bare(), why: "", then: o.then, each: o.each, more: 0 };
+      var here = bare(), now1 = document.querySelector("#queue > .queue_active"), on = now1 && $(now1).data("media"), had = {}, j = { name: name, next: !!o.next, temp: !!o.temp, quiet: !!o.quiet, left: [], had: 0, done: 0, lost: [], uids: [], n: bare(), got: [], back: bare(), why: "", then: o.then, each: o.each, more: 0 };
+      up.line.forEach(function (q) { here[q.key] = 1; }); // not from the rows on the page: one that was deleted stays there until it has slid away, and CyTube does that one after another
       all.forEach(function (m) { if (!m.key) return j.lost.push([m, "CyTube can\u2019t play this link"]); if (has(had, m.key)) return j.had++; had[m.key] = 1; if (o.next ? on && on.type + ":" + on.id === m.key : has(here, m.key)) return j.had++; j.left.push(m); });
       if (o.next && j.left.length > NEXT) j.more = j.left.splice(NEXT).length; j.left.forEach(function (m, i) { j.n[m.key] = i; }); if (o.next) { j.left.reverse(); } // each one lands right after what is playing, so the last goes first
       j.total = j.left.length; if (o.first) jobs.unshift(j); else jobs.push(j); step(); return j;
@@ -2564,7 +2617,7 @@ var LAMPLIGHT_SETTINGS = {
       Callbacks.queueFail = function (d) { if (!refused(d || {})) fail.apply(this, arguments); };
       after("moveVideo", moved); after("delete", left2); after("setCurrent", plays1); after("changeMedia", function () { if (late.length) turn(); }); /* it has just begun: the best moment to put something behind it */ after("playlist", function () { if (!off) relisted(); }); after("queue", landed); after("disconnect", lostLine); after("connect", backAgain); tell("doc");
     }
-    return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, adopt: adopt1, invite: invite, invited: asked1, answer: answer, rules: rules, pull: pull, fresh: fresh, save: save, more: more, rename: rename, remove: remove, names: names, folders: folders, folder: folder, folderOf: function (n) { return inF[n] || null; }, makeFolder: makeFolder, place: place, nameFolder: nameFolder, dropFolder: dropFolder, fillFolder: fillFolder, stamp: function () { return turn1; }, items: items, item: item, live: live, lost: lost1, dead: dead, sources: sources, orphans: orphans, script: function () { return script; }, asTemp: asTemp, join: join1, joined: joined, look: look1, start: start1, unlook: unlook, allow: allow1, unhook: unhook, rehook: rehook, sweep: sweepLost, checkNow: checkNow, markMissing: markAll, daily: daily, stopScript: function () { ask1("stop", {}); }, at: at1, linked: function (k) { return src.some(function (s) { return s.id === k; }); }, owns: function (k) { return has(wanted, k); }, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
+    return { begin: begin, on: function (f) { subs.push(f); }, connect: connect, forget: forget, adopt: adopt1, invite: invite, invited: asked1, answer: answer, rules: rules, pull: pull, old: old, fresh: fresh, save: save, more: more, rename: rename, remove: remove, names: names, folders: folders, folder: folder, folderOf: function (n) { return inF[n] || null; }, makeFolder: makeFolder, place: place, nameFolder: nameFolder, dropFolder: dropFolder, fillFolder: fillFolder, setBump: setBump, bumpSet: bumpSet, bumpOf: bumpOf, bumped: bumped, stamp: function () { return turn1; }, items: items, item: item, live: live, lost: lost1, dead: dead, sources: sources, orphans: orphans, script: function () { return script; }, asTemp: asTemp, fetch: fetch1, endBox: endBox, joined: joined, start: start1, unlook: unlook, allow: allow1, unhook: unhook, rehook: rehook, sweep: sweepLost, checkNow: checkNow, markMissing: markAll, daily: daily, stopScript: function () { ask1("stop", {}); }, reading: function () { return reads; }, stopReading: function () { if (reads) { reads.stop = true; ask1("stop", {}); } }, at: at1, linked: function (k) { return src.some(function (s) { return s.id === k; }); }, owns: function (k) { return has(wanted, k); }, title: title, secs: secs, sum: sum1, library: library, queued: queued, add: add, drop: function (j) { end(j, "Stopped."); step(); }, cancel: cancel, progress: progress, allowed: allowed, most: NEXT,
       sig: function (n) { return doc && has(doc.playlists, n) ? sig(doc.playlists[n]) : ""; }, key: function (k) { gaveUp = false; if (conn) { conn = { baseUrl: conn.baseUrl, dbId: conn.dbId, token: k.trim() }; store(KEY, conn); } },
       is: function () { return { connected: !!conn, trying: trying, theirs: theirs, other: !!other && !conn, ready: !!doc, busy: busy, bad: bad, ours: doc ? kind1(doc) : "none", adding: jobs.length > 0 }; } };
   })();
@@ -2911,20 +2964,19 @@ var LAMPLIGHT_SETTINGS = {
       head("The wheel, on your screen"); [].forEach.call(wheel.box.querySelectorAll(".ll-faces [data-is]"), function (r) { pop.append(row(r.textContent, function () { r.click(); sync(); }, { role: "menuitemradio", on: function () { return prefs.face === r.dataset.is; } })); });
       if (!okM || !okO) pop.append(el("p", "", !named() ? "Type a guest name in Chat to switch what the room shares." : !okM && !okO ? "Only moderators can switch modes and pictures." : okM ? "Only moderators can switch pictures over the video." : "Only moderators can switch modes."));
     }
-    /* The three in their seats: Off, Still or Moving, and whether they sit in the middle. Four pictures of OVERLAYS behind two choices. "In the middle" is remembered
+    /* The three in their seats: Off, Still or Moving, and whether they sit in the middle. Four pictures of OVERLAYS behind two choices. "Centred" is remembered
        while they are off, so the next one comes where the last one was. A picture the channel has added itself is a switch of its own below them */
-    var middle1 = false;
     function overMenu(head, okO) {
       var O = S.OVERLAYS, four = /^(show|move)(mid)?$/, kinds = [["show", "Still"], ["move", "Moving"]].filter(function (x) { return has(O, x[0]) || has(O, x[0] + "mid"); });
       function kind1() { return four.test(look.over) ? look.over.slice(0, 4) : ""; }
-      function mid1() { if (kind1()) middle1 = look.over.length > 4; return middle1; }
+      function mid1() { return middle; }
       function key1(k, m) { return !k ? "" : has(O, k + (m ? "mid" : "")) ? k + (m ? "mid" : "") : has(O, k) ? k : k + "mid"; }
       function trouble(k) { return lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : ""; }
       function press1(k) { if (!k && moving.leaving()) moving.skip(); else if (look.over !== k) switchLook("over", k); }
       if (kinds.length) {
         head("MST3K over the video, for the whole room"); var g = el("div", "ll-seg ll-overseg"), say = el("p"), midB; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "MST3K over the video, for the whole room");
         [["", "Off"]].concat(kinds).forEach(function (x) { var b = button("", x[1], function () { press1(key1(x[0], mid1())); }); b.setAttribute("role", "radio"); b.dataset.over = x[0] || "off"; b.disabled = !okO; function mark() { flip(b, x[0] ? kind1() === x[0] : !kind1()); } mark(); live.push(mark); g.append(b); });
-        midB = row("In the middle", function () { var k = kind1(), m = !mid1(); middle1 = m; if (k) press1(key1(k, m)); }, { role: "menuitemcheckbox", on: mid1, sw: 1, small: "Off: they sit at the right" }); midB.dataset.over = "middle";
+        midB = row("Centred", function () { var k = kind1(); if (k) press1(key1(k, !mid1())); }, { role: "menuitemcheckbox", on: mid1, sw: 1, small: "Off: they sit at the right" }); midB.dataset.over = "middle";
         function rest1() { midB.disabled = !okO || !kind1(); say.textContent = trouble(look.over); say.hidden = !say.textContent || !kind1(); } rest1(); live.push(rest1); add(pop, g, say, midB);
       }
       var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; head("Over the video, for the whole room");
@@ -3011,18 +3063,19 @@ var LAMPLIGHT_SETTINGS = {
       function sum2(all, live1, l) { return videos(live1.length) + (live1.length < all.length ? " \u00B7 " + n1(all.length - live1.length) + " missing" : "") + (l ? " \u00B7 " + l : ""); } // the same count as on "All 34"
       function name1(m) { return lists.title(m) || m.url.replace(/^https?:\/\/(www\.)?/, ""); }
       function field(label, o) { var f = el("label", "ll-field"), i = el("input", "form-control"); i.type = "text"; i.autocomplete = "off"; i.spellcheck = false; o = o || {}; if (o.hide) i.classList.add("ll-dots1"); if (o.is) i.value = o.is; if (o.max) i.maxLength = o.max; if (o.hint) i.placeholder = o.hint; f.box = i; return add(f, el("span", "", label), i, o.note ? el("small", "", o.note) : null); }
+      function out1(x) { var a = el("a", "ll-pill ll-main", x[0]); a.href = x[1]; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
       // a question or a small form, at the top of the tab, until it is answered. o.at: it takes the place of these buttons instead
       function card1(head, text, o) {
         var c = el("form", "ll-ask"), say = el("p", "ll-bad"), go = o.go && el("button", "ll-pill ll-main" + (o.danger ? " ll-risk" : ""), o.go); if (go) go.type = "submit"; say.setAttribute("role", "alert");
-        add(c, el("strong", "", head), text ? el("p", "", text) : null); (o.fields || []).forEach(function (f) { c.append(f); }); add(c, say, add(el("div", "ll-where"), go, button("ll-pill", o.no || "Cancel", function () { if (o.left) o.left(); close1(); })));
+        add(c, el("strong", "", head), text ? el("p", "", text) : null); (o.fields || []).forEach(function (f) { c.append(f); }); add(c, say, add(el("div", "ll-where"), go, o.link ? out1(o.link) : null, button("ll-pill", o.no || "Cancel", function () { if (o.left) o.left(); close1(); })));
         c.addEventListener("submit", function (e) { e.preventDefault(); if (go.disabled) return; say.textContent = ""; var p = o.run(function (t) { say.textContent = t; }); if (!p || !p.then) return close1(); go.disabled = true; go.textContent = "One moment\u2026"; p.then(function (r) { if (said1 !== c) return; if (typeof r === "string") { go.disabled = false; go.textContent = o.go; say.textContent = r; } else if (r !== c) close1(); }); });
-        var was1 = said1 && said1.flow; close1(true); said1 = c; c.flow = o.flow; box.classList.add("ll-asking"); stay.classList.add("ll-asking"); if (o.at) { c.back = o.at; c.was = document.activeElement; o.at.replaceWith(c); c.scrollIntoView({ block: "nearest" }); } else { box.prepend(c); box.scrollTop = 0; } var f = c.querySelector("input:not([readonly])") || (o.danger || o.wary ? c.querySelector("button[type=button]") : go); if (f) f.focus({ preventScroll: true }); if (was1 && was1 !== c.flow) was1.left(); /* a card of another matter has taken its place */ return c;
+        var was1 = said1 && said1.flow; close1(true); said1 = c; c.flow = o.flow; box.classList.add("ll-asking"); stay.classList.add("ll-asking"); if (o.at) { c.back = o.at; c.was = document.activeElement; o.at.replaceWith(c); c.scrollIntoView({ block: "nearest" }); } else { box.prepend(c); box.scrollTop = 0; } var f = c.querySelector("input:not([readonly])") || (o.danger || o.wary ? c.querySelector("button[type=button]") : go || c.querySelector(".ll-where a, .ll-where button")); if (f) f.focus({ preventScroll: true }); if (was1 && was1 !== c.flow) was1.left(); /* a card of another matter has taken its place */ return c;
       }
       function close1(keep) { var c = said1, back; said1 = null; box.classList.remove("ll-asking"); stay.classList.remove("ll-asking"); if (c) { back = c.back && c.contains(document.activeElement); if (c.back) c.replaceWith(c.back); else c.remove(); if (back && c.back.contains(c.was)) c.was.focus({ preventScroll: true }); } if (dirty && !keep) draw(); if (c && c.flow && !keep) c.flow.left(); }
       // a change that goes to the database: words for what can go wrong, and the key when it asks for one
       function change(run, after1, flow) {
         return run().then(function (r) { return after1(r); }, function (e) {
-          if (e.why !== "key") return e.message + (e.half ? " The folder is connected, but its videos aren\u2019t in the list yet. Try again." : e.open ? "" : " Nothing was changed.");
+          if (flow) flow.err = e.why !== "key"; if (e.why !== "key") return e.message + (e.half ? " The folder is connected, but its videos haven\u2019t been added to the list yet. Try again." : e.open ? "" : " Nothing was changed.");
           var k = field("Key", { hide: true }); return card1("The database asks for its key", "It is kept in this browser, next to the address.", { go: "Go on", fields: [k], flow: flow, run: function () { if (!k.box.value.trim()) return Promise.resolve("Type or paste the key first."); lists.key(k.box.value); return change(run, after1, flow); } });
         });
       }
@@ -3056,30 +3109,28 @@ var LAMPLIGHT_SETTINGS = {
       function leave() { var t = lists.is().theirs; card1("Disconnect your lists?", "The address is forgotten here. The lists themselves stay in the database." + (t ? " The saved-playlists userscript keeps its own copy of the address." : ""), { go: "Disconnect", run: function () { openL = ""; lists.forget(); } }); }
 
       /* ----- making lists ----- */
-      function linksIn(t) { var all = many(t), had = {}; t = t.trim(); return (all || (isLink(t) ? [withHttps(t)] : [])).filter(function (u) { var m = lists.item(u); if (!m || had[m.key]) return false; return had[m.key] = true; }); }
-      /* This page knows no site, so it can't tell the link of an online folder from any other link that isn't a video. Exactly one such link is handed to the folder script, which knows */
-      function another(t) { t = t.trim(); if (!/^\S+$/.test(t) || !isLink(t) || many(t)) return ""; t = withHttps(t); var m = lists.item(t); return /^https?:/i.test(t) && (!m || m.type === "fi" && !/\.\w{2,5}$/.test(t.replace(/[?#].*$/, "").replace(/^https?:\/\/[^\/]*/i, ""))) ? t : ""; }
-      var NOSCRIPT = "This looks like a folder or a page, not a video. Connecting an online folder needs the folder script. If it is a video after all, make the list first and add it there.";
-      function linkBox(label, one1) { // one1: the link of one online folder will do as well
+      function linksIn(t) { var all = many(t), had = {}; t = t.trim(); return (all || (isLink(t) ? [withHttps(t)] : [])).filter(function (u) { var m = FOLDER1.test(u) ? null : lists.item(u); if (!m || had[m.key]) return false; return had[m.key] = true; }); }
+      function another(t) { t = t.trim(); if (!/^\S+$/.test(t) || !isLink(t) || many(t)) return false; var m = linksIn(t).length && lists.item(withHttps(t)); return !m || m.type === "fi" && !/\.\w{2,5}$/.test(withHttps(t).replace(/[?#].*$/, "").replace(/^https?:\/\/[^\/]*/i, "")); } // one link that is no video: perhaps the address of a folder
+      function linkBox(label) {
         var f = el("label", "ll-field"), i = el("textarea", "form-control"), say = el("small"); i.rows = 4; i.spellcheck = false; i.placeholder = "One per line, or with commas"; f.box = i;
-        i.addEventListener("input", function () { var a = one1 && another(i.value), n = a ? 0 : linksIn(i.value).length; say.textContent = n ? videos(n) : a ? lists.script() ? "If this is an online folder, it gets connected to the new list" : "Connecting an online folder needs the folder script" : i.value.trim() ? "No links in there yet" : ""; }); return add(f, el("span", "", label), i, say);
+        i.addEventListener("input", function () { var n = linksIn(i.value).length; say.textContent = n ? videos(n) : i.value.trim() ? "No links in there yet" : ""; }); return add(f, el("span", "", label), i, say);
       }
-      var AGAIN = "Give it a name.", NOFOLDERS = "This database can\u2019t save folders. The folder is gone, but your lists are all still there.";
+      var AGAIN = "Give it a name.", NOFOLDERS = "This database can\u2019t save groups. The group is gone, but your lists are still there.";
       function named2(f) { var n = f.box.value.trim(); return n === "__proto__" ? "" : n; }
       function taken(n) { return "There is already a list called \u201C" + n + "\u201D."; }
       function newList(into, urls, title) { // into: a folder. urls: what goes in at once, from "Add to a list"
-        var made = Date.now(), f = field("Name", { max: 80, hint: "Friday, 2 January" }), b = linkBox(lists.script() ? "Video links, or the link of one online folder" : "Links, if you have some already", true);
+        var made = Date.now(), f = field("Name", { max: 80, hint: "Friday, 2 January" }), b = linkBox("Links, if you have some already");
         card1("New list" + (into ? " in \u201C" + into.name + "\u201D" : ""), urls ? "\u201C" + title + "\u201D goes in first." : "", { go: "Make the list", fields: urls ? [f] : [f, b], run: function () {
-          var n = named2(f), link = urls ? "" : another(b.box.value), all = urls || (link ? [] : linksIn(b.box.value)); if (!n) return Promise.resolve(AGAIN); if (lists.names().some(function (x) { return same(x, n); })) return Promise.resolve(taken(n));
-          if (link && !lists.script()) return Promise.resolve(NOSCRIPT); if (!urls && !all.length && !link && b.box.value.trim()) return Promise.resolve("There is no link in there that CyTube can play." + (lists.script() ? " The link of one online folder works too, by itself." : ""));
-          return change(function () { return lists.save(n, all, "", into && into.id, made); }, function (r) { if (r) return taken(n); if (!urls) openL = n; dirty = true; if (link) { close1(); return hookUp(n, link); } toast("Made \u201C" + n + "\u201D" + (all.length ? ", " + videos(all.length) : "")); });
+          var n = named2(f), all = urls || linksIn(b.box.value); if (!n) return Promise.resolve(AGAIN); if (lists.names().some(function (x) { return same(x, n); })) return Promise.resolve(taken(n));
+          if (!urls && b.box.value.trim() && (!all.length || another(b.box.value))) return Promise.resolve(another(b.box.value) ? say2("new.link") : "There is no link in there that CyTube can play.");
+          return change(function () { return lists.save(n, all, "", into && into.id, made); }, function (r) { if (r) return taken(n); if (!urls) openL = n; dirty = true; toast("Made \u201C" + n + "\u201D" + (all.length ? ", " + videos(all.length) : "")); });
         } });
       }
       function behind(name, urls, title) { // more videos for a list
         var had = {}, n; lists.items(name).forEach(function (m) { had[m.key] = 1; }); n = urls.filter(function (u) { return !had[lists.item(u).key]; }).length; if (!n) return Promise.resolve(title ? "It is in \u201C" + name + "\u201D already." : "All of them are in this list already.");
         return change(function () { return lists.more(name, urls); }, function (r) { if (r) return "Somebody removed or renamed this list a moment ago."; toast("Added " + (title ? "\u201C" + title + "\u201D" : videos(n)) + " to \u201C" + name + "\u201D"); dirty = true; });
       }
-      function addLinks(name) { var b = linkBox("Links"); card1("Add links to \u201C" + name + "\u201D", "They go after the videos already in it.", { go: "Add", fields: [b], run: function () { var all = linksIn(b.box.value); return all.length ? behind(name, all) : Promise.resolve("Paste at least one link."); } }); }
+      function addLinks(name) { var b = linkBox("Links"); card1("Add links to \u201C" + name + "\u201D", "They go after the videos already in it.", { go: "Add", fields: [b], run: function () { var all = linksIn(b.box.value); return all.length ? behind(name, all) : Promise.resolve(another(b.box.value) ? say2("new.link") : "Paste at least one link."); } }); }
       function toList(m, b) { // a video in Up Next
         var u = ""; try { u = formatURL(m); } catch (e) { /* none */ } if (!u || !lists.item(u)) return toast("This video has no link that can be saved.");
         if (!lists.is().ready) { toast("Getting your lists\u2026"); return lists.pull().then(function () { if (b.isConnected) toList(m, b); }, function (e) { toast(e.message); }); }
@@ -3087,7 +3138,7 @@ var LAMPLIGHT_SETTINGS = {
           function line1(n) { var there1 = lists.items(n).some(function (x) { return x.key === key; }); return row(n, function () { shut(); behind(n, [u], m.title).then(function (t) { if (typeof t === "string") toast(t); else if (t) { open(true); show("lists"); } /* it asks for the key there */ }); }, { role: "menuitemcheckbox", on: function () { return there1; } }); }
           head("Add to a list"); pop.append(row("New list\u2026", function () { shut(); open(true); show("lists"); openL = ""; openC = false; draw(); newList(null, [u], m.title); })); line();
           lists.folders().forEach(function (f) { if (!f.lists.length) return; head(f.name); f.lists.forEach(function (n) { pop.append(line1(n)); }); });
-          var rest = lists.names().filter(function (n) { return !lists.folderOf(n); }); if (rest.length && rest.length < lists.names().length) head("Not in a folder"); rest.forEach(function (n) { pop.append(line1(n)); });
+          var rest = lists.names().filter(function (n) { return !lists.folderOf(n); }); if (rest.length && rest.length < lists.names().length) head("Not in a group"); rest.forEach(function (n) { pop.append(line1(n)); });
         }, b);
       }
       function cutBar(name) { // while videos are being ticked for removal
@@ -3097,143 +3148,153 @@ var LAMPLIGHT_SETTINGS = {
         }); go.disabled = !n; return add(el("div", "ll-put ll-cut"), el("p", "", "Tick what to remove from this list. The videos stay in Up Next."), add(el("div", "ll-where"), go, button("ll-pill", "Cancel", function () { picks1 = null; draw(); })));
       }
       /* ----- connected folders ----- */
-      var openF = bare(), MISS = "Missing from folder"; // whose line is open: names of lists, and keys of folders whose list is gone
-      function day1(t) { var d = new Date(t), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k <= 0 ? "today" : k === 1 ? "yesterday" : d.toLocaleDateString("en-GB", { day: "numeric", month: "long" }); }
-      function last2(f) { return "Last checked " + day1(f.ok) + ", " + new Date(f.ok).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
-      var NOTDONE = { "slow-down": "The site asked to slow down.", "not-found": "The folder wasn\u2019t found on the site.", "not-a-folder": "That isn\u2019t the link or ID of a folder.", "not-yours": "The folder isn\u2019t in your account on the site.", locked: "The folder is locked, or a folder inside it is.", "no-premium": "The site makes direct links only for paying accounts.", "no-token": "The folder script needs your token first. Save it in \u201CGofile Settings\u2026\u201D, which is in the three dots on top, then try again.", "too-big": "The folder is too big. 5,000 videos is the most.", "too-soon": "It was checked a moment ago. Try again in a minute.", enough: "Checked often enough today. Try again tomorrow.", busy: "The folder script is busy. Try again in a moment.", held: "Somebody is checking this folder right now.", silent: "The folder script doesn\u2019t answer. Reload the page, then try again.", "not-allowed": "This browser may not check this folder yet.", stopped: "Stopped.", no: "The folder script said no, so nothing was connected.", twice: "This folder is connected to this list already.", other: "That is another folder. This one needs the folder it was connected with.", gone: "Somebody disconnected this folder a moment ago.", newer: "The folders in this database were made by a newer version of the theme. Reload the page, then try again." };
-      function notDone(w, checked) { return w === "too-soon" && !checked ? "You said no a moment ago. Try again in a minute." : NOTDONE[w] || "The folder couldn\u2019t be read. Nothing was changed."; }
+      var MISS = "Missing from folder";
+      /* What is said about folders from somebody's own account. {site} is the name of the service, here and in the script the same. The names on the left are those of the list of words */
+      var FOLDER1 = /^(?:https?:\/\/)?(?:www\.)?gofile\.io\/d\/[\w-]+\/?(?:[?#]\S*)?$/i; // its folder addresses, as the add-on reads them
+      var SITE = "Gofile", ADDON = "https://greasyfork.org/scripts/576230-cytube-gofile-pro", FW = {
+        "btn": "Add a {site} folder\u2026", "box.title": "Add a {site} folder", "done.toast": "Added \u201C{name}\u201D with {videos}", "done.list": "Added {videos} from \u201C{folder}\u201D to \u201C{name}\u201D", "stopped": "Stopped. No list was made.",
+        "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026",
+        "off.ask": "Stop adding new videos from this {site} folder?", "off.stay": "The list and its videos will stay.", "row": "{site} \u00B7 {videos}",
+        "need.title": "{site} folders need an add-on", "need.text": "Install and turn on CyTube GoFile Pro in Tampermonkey, then reload this page.", "need.old": "CyTube GoFile Pro needs an update. Update it in Tampermonkey, then reload this page.", "need.go": "Get the add-on",
+        "new.link": "No video link found. To add a {site} folder, press \u201CCancel\u201D, then \u201CAdd a {site} folder\u2026\u201D.", "stray": "The list for this {site} folder is gone."
+      };
+      function fw(t, o) { return t.replace(/\{(\w+)\}/g, function (all, k) { return k === "site" ? o && o.site || SITE : o && has(o, k) ? o[k] : all; }); }
+      function say2(k, o) { return fw(FW[k], o); }
+      function clock1(t) { return new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
+      function day1(t) { var d = new Date(t), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k <= 0 ? "today" : k === 1 ? "yesterday" : "on " + d.toLocaleDateString("en-GB", { day: "numeric", month: "long" }); }
+      function last2(f) { var d = day1(f.ok); return say2("list.when", { when: d + (/^on /.test(d) ? "" : " at " + clock1(f.ok)) }); }
+      var NOTDONE = { "slow-down": "{site} asked us to slow down.", "not-found": "The folder wasn\u2019t found on {site}.", "not-a-folder": "The folder wasn\u2019t found on {site}.", "not-yours": "The folder is in another {site} account.", locked: "The folder is locked, or a folder inside it is.", "no-premium": "{site} makes video links only for Premium accounts.", "no-token": "Log in to {site}, then check again.", "too-big": "The folder is too big. It can have up to 5,000 videos.", "too-soon": "It was checked a moment ago. Try again in a minute.", enough: "This folder has been checked enough times today. Try again tomorrow.", busy: "Another tab is working with {site} right now. Try again in a moment.", held: "Somebody is checking this folder right now.", silent: "CyTube GoFile Pro isn\u2019t responding. Reload the page, then try again.", "not-allowed": "This browser can\u2019t check this folder yet.", stopped: "Stopped.", gone: "Somebody disconnected this folder a moment ago.", newer: "These groups and folders were made by a newer version of the theme. Reload the page, then try again." };
+      function notDone(w) { return fw(NOTDONE[w] || "The folder couldn\u2019t be read. Nothing was changed."); }
       function when1(f) {
-        if (f.busy) return "Checking\u2026"; var t = f.ok ? last2(f) : ""; if (!f.wrong) return t || "Not checked yet";
-        return (/^(slow-down|not-found|locked|no-premium|no-token|too-big|not-yours)$/.test(f.state) ? NOTDONE[f.state] : "Couldn\u2019t be checked " + day1(f.tried) + ".") + (t ? " " + t : "");
+        if (f.busy) return say2("list.busy"); var t = f.ok ? last2(f) : ""; if (!f.wrong) return t || say2("list.never");
+        return (/^(slow-down|not-found|locked|no-premium|no-token|too-big|not-yours)$/.test(f.state) ? notDone(f.state) : "It couldn\u2019t be checked " + day1(f.tried) + ".") + (t ? " " + t : "");
       }
-      function state1(all, name) { // the line's second half. What is wrong comes before how long ago it was looked at
-        var many = 0, bad = 0, gone1 = lists.items(name).length - lists.live(name).length, old = Infinity; all.forEach(function (f) { if (f.many) many += f.many[0]; if (f.wrong) bad++; if (f.ok < old) old = f.ok; });
-        return all.some(function (f) { return f.busy; }) ? "checking\u2026" : many ? n1(many) + " missing?" : gone1 ? n1(gone1) + " missing" : bad ? (bad < all.length ? n1(bad) + " " : "") + "couldn\u2019t be checked" : old ? "checked " + day1(old) : "not checked yet";
-      }
-      function lineOf(k, head, state, all, draw1) {
-        var is = !!openF[k], b = button("ll-srcline", "", function () { if (is) delete openF[k]; else openF[k] = 1; draw(); var l = [].filter.call(box.querySelectorAll(".ll-srcline"), function (x) { return x.dataset.is === k; })[0]; if (l) l.focus({ preventScroll: true }); }); b.dataset.is = k; b.title = head + " \u00B7 " + state; // open, it is the head of the card, which says the rest
-        b.setAttribute("aria-expanded", is); add(b, ic("cloud"), add(el("span", "ll-srcsay"), el("span", "ll-srcname", head), is ? null : el("span", "ll-srcstate", "\u00A0\u00B7 " + state)), ic("fwd")); if (!is) return [b]; var c = add(el("div", "ll-put ll-srcbox"), b); all.forEach(function (f) { c.append(draw1(f)); }); return [c];
-      }
-      function srcPart(name) { var all = lists.sources(name); return all.length ? lineOf("/" + name, all.length > 1 ? all.length + " folders" : all[0].name, state1(all, name), all, function (f) { return srcOne(name, f, all.length > 1); }) : []; }
-      function strays() { return lists.orphans().reduce(function (out, f) { return out.concat(lineOf(f.id, f.name, "its list is gone", [f], strayOne)); }, []); }
-      function srcHead(c, f, named, more1) { return add(c, named ? el("strong", "", f.name) : null, el("p", "", "Connected folder" + (f.site ? " on " + f.site : "") + " \u00B7 " + videos(f.n)), more1); }
-      function srcOne(name, f, named) { // named: there are several, and the line above only counts them
-        var c = el("div", "ll-src"), s = lists.script(), w = el("div", "ll-where"), b, mk; srcHead(c, f, named, el("p", f.wrong ? "ll-bad" : "", when1(f)));
+      function srcPart(name) { var all = lists.sources(name), c; if (!all.length) return []; c = el("div", "ll-put ll-srcbox"); all.forEach(function (f) { c.append(srcOne(name, f, all.length > 1)); }); return [c]; }
+      function strays() { return lists.orphans().map(function (f) { return add(el("div", "ll-put ll-srcbox"), strayOne(f)); }); }
+      function srcHead(f, t, named) { var c = el("div", "ll-src"); if (named) c.append(el("strong", "", f.name)); return add(c, add(el("p", "ll-srcinfo"), ic("cloud"), el("span", "", t))); }
+      function srcOne(name, f, named) { // named: there are several
+        var s = lists.script(), w = el("div", "ll-where"), b, mk, rd = f.busy && lists.reading() && lists.reading().id === f.id ? lists.reading() : null, c = srcHead(f, say2("list.info", { site: f.site }) + (f.wrong || rd ? "" : " " + when1(f)), named); if (f.wrong) c.append(el("p", "ll-bad", when1(f)));
+        if (rd) c.append(readPart(rd));
         if (f.many) c.append(el("p", "ll-srcgone", (f.many[0] === f.many[1] ? (f.many[0] === 1 ? "The only video is" : "All " + videos(f.many[0]) + " are") : n1(f.many[0]) + " of " + videos(f.many[1]) + " are") + " missing from the folder." + (s && f.mine ? " Mark them as missing?" : "")));
         if (f.gone && f.many) c.append(el("p", "ll-srcgone", n1(f.gone) + (f.gone === 1 ? " more is" : " more are") + " marked as missing already.")); else if (f.gone) c.append(el("p", "ll-srcgone", f.gone === 1 ? "1 video is missing from the folder." : n1(f.gone) + " videos are missing from the folder."));
-        if (f.waiting) c.append(el("p", "", n1(f.waiting) + (f.waiting === 1 ? " more is" : " more are") + " waiting for a link."));
-        if (!s) c.append(el("p", "", "New videos are added automatically from this folder.")); else if (!f.mine) w.append(button("ll-pill", "Check here too\u2026", function () { hereToo(f); }));
-        else { if (f.many) { mk = button("ll-pill" + white(), "Mark them as missing", function () { checkNow(f, f.many[0], mk); }); w.append(mk); } b = button("ll-pill", f.busy ? "Checking\u2026" : "Check now", function () { checkNow(f, 0, b); }); b.disabled = f.busy || f.slow; w.append(b); }
-        if (f.gone && !f.many) w.append(button("ll-pill", "Remove them\u2026", function () { cutGone(name, w); })); w.append(button("ll-pill", "Disconnect\u2026", function () { parting(f, w); })); return add(c, w);
+        if (f.waiting) c.append(el("p", "", n1(f.waiting) + (f.waiting === 1 ? " more will get its link at the next check." : " more will get links at the next checks.")));
+        if (s && f.mine) c.append(el("p", "", say2("list.daily"))); else if (s) w.append(button("ll-pill", "Check here too\u2026", function () { hereToo(f); }));
+        if (s && f.mine) { if (f.many) { mk = button("ll-pill" + white(), "Mark them as missing", function () { checkNow(f, f.many[0], mk); }); w.append(mk); } if (rd) { b = button("ll-pill", say2("read.stop"), function () { b.disabled = true; lists.stopReading(); }); b.disabled = !!rd.stop; } else { b = button("ll-pill", f.busy ? say2("list.busy") : say2("list.check"), function () { checkNow(f, 0, b); }); b.disabled = f.busy || f.slow; } w.append(b); }
+        if (f.gone && !f.many) w.append(button("ll-pill", "Remove them\u2026", function () { cutGone(name, w); })); w.append(button("ll-pill", say2("list.off"), function () { parting(f, w); })); return add(c, w);
       }
-      function strayOne(f) { var w = el("div", "ll-where"); add(w, button("ll-pill" + white(), "Connect to another list\u2026", function () { otherList(f); }), button("ll-pill", "Disconnect\u2026", function () { parting(f, w); })); return add(srcHead(el("div", "ll-src"), f, false, el("p", "", "The list of this folder is gone.")), w); }
+      /* The check that this page is making, in its folder's part: a count that grows with every answer, and a line that moves, so nobody takes it for frozen. How many there will be isn't known before the end.
+         For links there is a total, and the line is a real one. Read aloud calmly: at most every ten seconds */
+      function readText(p) { return p.of ? say2("read.links", { n: n1(Math.min(p.now + 1, p.of)), total: n1(p.of) }) : p.dirs === undefined ? say2("list.busy") : say2(p.dirs > 1 ? "read.in" : "read.found", { videos: videos(p.found), n: n1(p.dirs) }); }
+      function readPart(p) { var w = el("div", "ll-reads"), h = el("span", "ll-heard"); h.setAttribute("role", "status"); w.append(el("p"), add(el("div", "ll-along"), el("i")), h); one("p", w).setAttribute("aria-hidden", "true"); readNow(w, p); return w; }
+      function readNow(w, p) {
+        var t = readText(p), i = one("i", w), h = one(".ll-heard", w), now1 = performance.now(); one("p", w).textContent = t; i.className = p.of ? "" : "ll-on"; i.style.width = p.of ? 100 * p.now / p.of + "%" : ""; w.classList.toggle("ll-calm", !p.of && calm.matches); w.dataset.of = p.id;
+        if (!(now1 - w.heard < 10000)) { w.heard = now1; h.textContent = t; }
+      }
+      function reading1() { var p = lists.reading(), w = one(".ll-reads", box); if (p && w && w.dataset.of === p.id) return true; return !p || !onTab("lists"); }
+      function strayOne(f) { var w = el("div", "ll-where"); add(w, button("ll-pill" + white(), "Connect to another list\u2026", function () { otherList(f); }), button("ll-pill", say2("list.off"), function () { parting(f, w); })); return add(srcHead(f, say2("stray", { site: f.site }), true), w); }
       function changes(r) { // in a few words, what a check has done
         var t = []; if (r.added) t.push(n1(r.added) + " added"); if (r.gone) t.push(n1(r.gone) + " missing"); if (r.back) t.push(n1(r.back) + " back again"); if (r.linked) t.push(r.linked === 1 ? "1 new link" : n1(r.linked) + " new links"); return t.join(", ");
       }
       function checkNow(f, sure, b) {
         b.disabled = true; var c = said1; return change(function () { return sure ? lists.markMissing(f.id, sure) : lists.checkNow(f.id); }, function (r) {
-          dirty = true; draw(); if (r.failed) return void toast(f.name + ": " + notDone(r.failed, true)); if (r.newer) return void toast(NOTDONE.newer); if (r.many) return void (openF["/" + f.list] = 1, draw());
-          var t = changes(r); toast("Checked \u201C" + f.name + "\u201D" + (t ? ": " + t + "." : ". Nothing has changed.") + (r.halt === "slow-down" ? " The site asked to slow down, so the rest comes later." : ""));
+          dirty = true; draw(); if (r.failed === "no") return; if (r.failed) return void toast(f.name + ": " + notDone(r.failed)); if (r.newer) return void toast(NOTDONE.newer); if (r.many) return void draw();
+          var t = changes(r); toast("Checked \u201C" + f.name + "\u201D" + (t ? ": " + t + "." : ". Nothing has changed.") + (r.halt === "slow-down" ? " " + fw("{site} asked us to slow down, so the rest comes later.") : ""));
         }).then(function (t) { if (typeof t === "string") toast(t); if (said1 === c) draw(); });
       }
       function cutGone(name, w) {
         var live1 = bare(), shown = lists.items(name).filter(function (m) { return lists.lost(name, m.key); }).map(function (m) { return m.url; }), n = shown.length; if (!n) return draw();
         card1("Remove " + videos(n) + " from this list?", (n === 1 ? "It is" : "They are") + " missing from the connected folder. Everybody\u2019s list changes. Videos in Up Next stay.", { at: w, go: "Remove", danger: 1, run: function () { return change(function () { return lists.sweep(name, shown); }, function (r) { dirty = true; if (r.gone) return GONE1(name) + "Nothing was removed."; if (r.newer) return NOTDONE.newer; toast(r.removed ? "Removed " + videos(r.removed) : "They are back in the folder. Nothing was removed."); }); } });
       }
-      function parting(f, w) { card1("Disconnect \u201C" + f.name + "\u201D?", "Its videos stay in this list. New ones are no longer added.", { at: w, go: "Disconnect", run: function () { return change(function () { return lists.unhook(f.id); }, function (r) { dirty = true; if (r) return NOTDONE.newer; delete openF[f.id]; toast("Disconnected \u201C" + f.name + "\u201D"); }); } }); }
+      function parting(f, w) { card1(say2("off.ask", { site: f.site }), say2("off.stay"), { at: w, go: "Disconnect", run: function () { return change(function () { return lists.unhook(f.id); }, function (r) { dirty = true; if (r) return NOTDONE.newer; toast("Disconnected \u201C" + f.name + "\u201D"); }); } }); }
       function otherList(f) {
         var to = "", g = el("div", "ll-ticks"), rows1 = []; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "List"); lists.names().forEach(function (n) { var b = tickRow("radio", n); b.addEventListener("click", function () { to = n; rows1.forEach(function (r) { flip(r[1], r[0] === to); }); }); flip(b, false); rows1.push([n, b]); g.append(b); });
-        card1("Connect \u201C" + f.name + "\u201D to another list", "New videos in the folder go into that list from then on.", { go: "Connect", fields: [g], run: function () { return !to ? Promise.resolve("Choose a list first.") : change(function () { return lists.rehook(f.id, to); }, function (r) { dirty = true; if (r) return r.newer ? NOTDONE.newer : "Somebody deleted or renamed it a moment ago."; delete openF[f.id]; openL = to; openF["/" + to] = 1; toast("Connected \u201C" + f.name + "\u201D to \u201C" + to + "\u201D"); }); } });
+        card1("Connect \u201C" + f.name + "\u201D to another list", "New videos in the folder go into that list from then on.", { go: "Connect", fields: [g], run: function () { return !to ? Promise.resolve("Choose a list first.") : change(function () { return lists.rehook(f.id, to); }, function (r) { dirty = true; if (r) return r.newer ? NOTDONE.newer : "Somebody deleted or renamed it a moment ago."; openL = to; toast("Connected \u201C" + f.name + "\u201D to \u201C" + to + "\u201D"); }); } });
       }
-      // the card for a folder's link, for a new folder and for one that this browser may not check yet. go1(link, step, J) asks the script, which asks the person
-      var UNSURE = "The database hasn\u2019t confirmed it yet. Look at your lists in a moment before you try again.", MOVED = "You are connected to other lists now, so nothing was connected.";
-      function forWhat(then) { var s = lists.script(), at = s && s.site || ""; return "This is for a folder on your own " + (at ? at + " " : "") + "account. " + then + " new videos you upload to that folder are added by themselves."; }
-      function linkCard(head, text, go1, then1, o1) { // o1: a list that was just made for this link, which is asked about at once
-        var before = o1 ? "\u201C" + o1.made + "\u201D is made, but it is still empty. " : "", G1 = (lists.script() || {}).site === "Gofile", f = field("Link of the folder", { hint: G1 ? "https://gofile.io/d/\u2026" : "https://\u2026", note: G1 ? "Open the folder on gofile.io and copy the address from the top of the browser. It looks like https://gofile.io/d/\u2026" : "Open the folder on its site and copy the address from the top of the browser." }), got = null, c, making = false, asking = false;
-        /* The whole matter, whatever cards it takes. When it goes, by Cancel or because a card of another matter takes its place, it always ends alike: the script stops, nothing is made and the permission goes back.
-           at: the database that was connected when "Connect" was pressed. No other one gets anything. busy: it is being written down. stop: "Stop" was pressed, which goes on with the links that are finished */
-        var J = { id: "", at: "", r: null, off: false, busy: false, stop: false, gone: function () { return J.off || lists.at() !== J.at; }, end: function () { if (J.id) lists.unlook(J.id); got = null; making = false; },
-          left: function () { if (J.off || J.stop) return; J.off = true; if (asking) lists.stopScript(); else if (!J.busy) J.end(); },
-          write: function (go) { J.busy = true; return go().then(function (x) { J.busy = false; if (x && x.off && !J.off) toast(MOVED); if (J.off || x && x.off) J.end(); return x; }, function (e) { J.busy = false; if (!J.off) throw e; J.end(); if (e.half) toast(e.message + " The folder is connected, but its videos aren\u2019t in the list yet."); return { off: true }; }); } };
-        c = card1(head, text, { go: "Connect", fields: [f], flow: J, left: function () { if (asking && making) { J.stop = true; lists.stopScript(); } }, run: function (say) {
-          if (!f.box.value.trim()) return Promise.resolve("Paste the link of the folder first.");
-          function out(t) { if (typeof t === "string" && said1 !== c && !J.off) toast(t); return t; }
-          if (!got) J.at = lists.at(); asking = !got; return (got ? Promise.resolve(got) : go1(f.box.value, function (p) { if (said1 !== c || !p.of) return; if (!making) { making = true; one(".ll-where button[type=button]", c).textContent = "Stop"; } say("Getting the links: " + n1(p.now) + " of " + n1(p.of)); }, J)).then(function (r) {
-            asking = J.stop = false; if (making) one(".ll-where button[type=button]", c).textContent = "Cancel"; if (r.id) J.id = r.id; if (J.off) { J.end(); return ""; } if (J.gone()) { J.off = true; J.end(); toast(MOVED); return ""; } if (r.failed) { making = false; return out(before + notDone(r.failed) + (o1 && r.failed === "not-a-folder" ? " If it is a video, use \u201CAdd video links\u2026\u201D." : "")); } got = J.r = r; say(""); return then1(r, out, J);
-          }, function (e) { return out(before + e.message); });
-        } }); if (o1) { f.box.value = o1.link; one(".ll-main", c).click(); } return c;
+      /* Adding a folder. Everything up to its links happens in the script's own box; what is left for this page is to write the list down. Until that is over the box stays, so nothing can be taken back halfway */
+      var UNSURE = "The database hasn\u2019t confirmed it yet. Look at your lists in a moment before you try again.", MOVED = "Other lists were connected while you were working, so this folder wasn\u2019t connected.", adding1 = false;
+      function told(t) { return card1(say2("box.title"), t, { no: "Close" }); }
+      function noScript() { // true: the person was told what is missing
+        var s = lists.script(); if (s && s.box) return false; card1(say2("need.title"), say2(s ? "need.old" : "need.text"), { link: [say2("need.go"), ADDON], no: "Close" }); return true;
       }
-      function hookUp(name, link1) { // link1: from "New list\u2026", which has just made this list
-        linkCard("Connect an online folder", forWhat("Its videos go into \u201C" + name + "\u201D, and"), function (link, step1) { return lists.join(name, link, step1); }, function (r, out, J) {
-          return change(function () { return J.write(function () { return lists.joined(name, r.id, r.answer, J.gone); }); }, function (x) {
-            dirty = true; if (x.off || J.off && (x.gone || x.newer || x.unsure || x.failed || x.left || x.lost)) return; var urls = r.answer.files.map(function (f) { return f.link; }).filter(Boolean); // "Cancel" came too late for a write that had gone out: what is connected now is still said
-            if (x.gone) return GONE1(name) + "Nothing was connected."; if (x.newer) return NOTDONE.newer; if (x.unsure) return UNSURE; if (x.failed || x.left) return "Your lists changed while this was being connected. Look at the list, then try again.";
-            if (x.lost && !urls.length) { J.end(); return "Your database can\u2019t save folder connections."; } if (x.lost) return card1("Your database can\u2019t save folder connections. Add " + (urls.length === 1 ? "this video" : "these " + videos(urls.length)) + " to the list once?", "", { go: "Add", run: function () { return behind(name, urls); } });
-            toast("Connected \u201C" + (r.answer.name || "Folder") + "\u201D" + (urls.length || !x.waiting ? ", " + videos(urls.length) : "") + (x.waiting ? ". " + (urls.length ? n1(x.waiting) + " more" : videos(x.waiting)) + (x.waiting === 1 ? " is" : " are") + " waiting for a link." : ""));
-          }, J).then(out);
-        }, link1 && { link: link1, made: name });
+      function box1(way, s0, then1) { // then1(r, off) writes it down. What it answers is a sentence, a card, or nothing
+        var at = lists.at(), k = ""; function off() { return lists.at() !== at; } if (noScript() || adding1) return; adding1 = true;
+        function over(t) { var c = said1, f; adding1 = false; lists.endBox(k); if (dirty) draw(); if (typeof t === "string" && t) told(t); else if (t && t === c && (f = one("input:not([readonly])", c))) setTimeout(function () { f.focus({ preventScroll: true }); }, 60); /* under the open box it could have no focus */ }
+        return (s0 ? lists.allow(s0.id, off) : lists.fetch(way)).then(function (r) {
+          k = r.id || ""; if (r.failed) return r.failed === "no" ? "" : r.failed === "stopped" ? (off() ? MOVED : void toast(way === "new" ? say2("stopped") : NOTDONE.stopped)) : notDone(r.failed);
+          if (off()) { if (!s0) lists.unlook(k); return MOVED; } return then1(r, off);
+        }).then(over, function (e) { over(e.message); });
       }
-      /* "Connect an online folder\u2026" on the first screen: a new list with the folder's name */
+      function linksOf(r) { return r.answer.files.map(function (f) { return f.link; }).filter(Boolean); }
+      function added(name, r, rest, old) { var n = linksOf(r).length; toast(say2(old ? "done.list" : "done.toast", { name: name, folder: r.answer.name || SITE, videos: videos(n) }) + (rest ? ". " + n1(rest) + (rest === 1 ? " more will get its link at the next check." : " more will get links at the next checks.") : "")); }
+      function writing(r, make1) { // make1(flow) writes it down. When the database fails, what was read is still here: one press tries once more, without the box and without the site
+        var J = { err: false, left: function () { lists.unlook(r.id); } }; function go() { J.err = false; return make1(J); }
+        return go().then(function (t) { return typeof t === "string" && J.err ? card1(say2("box.title"), t, { go: "Try again", flow: J, run: go }) : t; });
+      }
+      function hookUp(name) {
+        box1("list", null, function (r, off) { return writing(r, function (J) { return change(function () { return lists.joined(name, r.id, r.answer, off); }, function (x) {
+          var urls = linksOf(r); dirty = true; if (x.unsure) return UNSURE; if (x.lost && urls.length) { lists.unlook(r.id); return card1("Your database can\u2019t save folder connections. Add " + (urls.length === 1 ? "this video" : "these " + videos(urls.length)) + " to the list once?", "", { go: "Add", run: function () { return behind(name, urls); } }); }
+          if (x.off || x.gone || x.newer || x.failed || x.left || x.lost) { lists.unlook(r.id); return x.off ? MOVED : x.gone ? GONE1(name) + "Nothing was connected." : x.newer ? NOTDONE.newer : x.lost ? "Your database can\u2019t save folder connections." : "Your lists changed while this was being connected. Look at the list, then try again."; }
+          added(name, r, x.waiting, true);
+        }, J); }); });
+      }
       function freeName(t) { // a name that a new list can have, as near to this one as possible
         function cut(n) { var x = t.slice(0, n); if (t.length > n && /\S\s+\S*$/.test(x) && !/\s/.test(t.charAt(n))) x = x.replace(/\s+\S*$/, ""); return x.replace(/[\ud800-\udbff]$/, "").trim(); }
-        function had(n) { return lists.names().some(function (x) { return same(x, n); }); } var n = cut(80), i = 2, s = lists.script(); if (n === "__proto__") n = t = "proto"; if (!n) n = t = s && s.site ? "From " + s.site : "New list"; while (had(n)) { n = cut(79 - String(i).length) + " " + i; i++; } return n;
+        function had(n) { return lists.names().some(function (x) { return same(x, n); }); } var n = cut(80), i = 2; if (n === "__proto__") n = t = "proto"; if (!n) n = t = "From " + SITE; while (had(n)) { n = cut(79 - String(i).length) + " " + i; i++; } return n;
       }
-      function newOnline() {
-        var HEAD = "Connect an online folder", J, c, urls;
-        function had(n) { return !lists.linked(J.id) && lists.names().some(function (x) { return same(x, n); }); } // linked: it had arrived after all, so that name is ours
-        function named(t, why) { // the folder's own name won't do. It isn't read again for that
-          var is = freeName(t), f = field("Name of the new list", { max: 80, is: is }); if (said1 && said1.flow !== J) { J.left(); return void toast(why + " Nothing was connected."); }
-          return card1(HEAD, why, { go: "Connect", fields: [f], flow: J, run: function () { var n = named2(f); return !n ? Promise.resolve(AGAIN) : had(n) ? Promise.resolve(taken(n)) : make(n, n === is ? t : n); } });
-        }
-        function make(n, near) { // near: what the next suggestion is made from, if somebody has taken this one meanwhile
-          return change(function () {
-            return J.write(function () { return lists.start(n, J.id, J.r.answer, J.gone); });
-          }, function (x) {
-            var rest = J.r.answer.files.length - urls.length; dirty = true; if (x.off || J.off && !x.list) return; if (x.newer) return NOTDONE.newer; if (x.unsure) return x.open ? UNSURE : "The database still shows its old copy, so nothing was made. Try again in a moment.";
-            if (x.taken) return named(near || n, "There is already a list called \u201C" + n + "\u201D. The new one needs another name."); if (x.lost) return once1(n);
-            if (!J.off) { openL = x.list; openC = false; words = ""; } toast("Connected \u201C" + (J.r.answer.name || "Folder") + "\u201D" + (urls.length || !rest ? ", " + videos(urls.length) : "") + (rest ? ". " + (urls.length ? n1(rest) + " more" : videos(rest)) + (rest === 1 ? " is" : " are") + " waiting for a link." : ""));
-          }, J);
-        }
-        function once1(n) { // the database can't keep the connection, but the videos are known
-          if (!urls.length) { J.end(); return "Your database can\u2019t save folder connections."; } var made = Date.now(), f = field("Name of the new list", { max: 80, is: n });
-          return card1("Your database can\u2019t save folder connections. Make an ordinary list with " + (urls.length === 1 ? "this video" : "these " + videos(urls.length)) + " once?", "", { go: "Make the list", fields: [f], run: function () {
-            var n = named2(f); if (!n) return Promise.resolve(AGAIN); if (lists.names().some(function (x) { return same(x, n); })) return Promise.resolve(taken(n));
-            return change(function () { return lists.save(n, urls, "", null, made); }, function (r) { if (r) return taken(n); openL = n; words = ""; dirty = true; toast("Made \u201C" + n + "\u201D, " + videos(urls.length)); });
-          } });
-        }
-        c = linkCard(HEAD, forWhat("Its videos become a list here, and"), function (link, step1) { return lists.look(link, step1); }, function (r, out) {
-          var t = r.answer.name; one("input", c).readOnly = true; urls = r.answer.files.map(function (f) { return f.link; }).filter(Boolean);
-          return Promise.resolve(!t ? named(t, "The folder has no name, so the list needs one.") : t === "__proto__" ? named(t, "The folder\u2019s name can\u2019t be the name of a list.") : t.length > 80 ? named(t, "The folder\u2019s name is too long for a list.") : had(t) ? named(t, "There is already a list called \u201C" + t + "\u201D. The new one needs another name.") : make(t)).then(out);
-        }); J = c.flow;
+      function newOnline() { // a new list with the folder's name, or the nearest one that is free
+        box1("new", null, function (r, off) {
+          var urls = linksOf(r), n = freeName(r.answer.name), goes = 0; return writing(r, function make(J) {
+            return change(function () { return lists.start(n, r.id, r.answer, off); }, function (x) {
+              dirty = true; if (x.list) { openL = x.list; openC = false; words = ""; return added(x.list, r, r.answer.files.length - urls.length); }
+              if (x.taken && ++goes < 5) { n = freeName(r.answer.name); return make(J); } if (x.unsure && x.open) return UNSURE; lists.unlook(r.id);
+              return x.lost ? once1(n, urls) : x.off ? MOVED : x.newer ? NOTDONE.newer : x.taken ? taken(n) : "The database still shows an old version, so the list wasn\u2019t made. Try again in a moment.";
+            }, J);
+          });
+        });
       }
-      function hereToo(f) { linkCard("Check \u201C" + f.name + "\u201D here too", "Paste the link of the same folder. Then this browser can check it as well.", function (link, step1, J) { return lists.allow(f.id, link, step1, J.gone).then(function (r) { return r.failed ? r : { sum: r }; }); }, function () { dirty = true; toast("This browser checks \u201C" + f.name + "\u201D now, too."); }); }
+      function once1(n, urls) { // the database can't keep the connection, but the videos are known
+        if (!urls.length) return "Your database can\u2019t save folder connections."; var made = Date.now(), f = field("Name of the new list", { max: 80, is: n });
+        return card1("Your database can\u2019t save folder connections. Make a normal list with " + (urls.length === 1 ? "this video" : "these " + videos(urls.length)) + " instead?", "", { go: "Make the list", fields: [f], run: function () {
+          var n = named2(f); if (!n) return Promise.resolve(AGAIN); if (lists.names().some(function (x) { return same(x, n); })) return Promise.resolve(taken(n));
+          return change(function () { return lists.save(n, urls, "", null, made); }, function (r) { if (r) return taken(n); openL = n; words = ""; dirty = true; toast("Made \u201C" + n + "\u201D, " + videos(urls.length)); });
+        } });
+      }
+      function hereToo(f) { box1("again", f, function () { dirty = true; toast("This browser checks \u201C" + f.name + "\u201D now, too."); }); }
       /* ----- folders ----- */
       function tickRow(role, name, small) { var b = button("ll-row", "", null), s = el("span", "", name); b.setAttribute("role", role); if (small) s.append(el("small", "", small)); return add(b, el("i", "ll-box" + (role === "radio" ? " ll-round" : "")), s); }
       function ticks(on, mine1) { // every list, to be ticked. on: those that are, and it is kept up to date
         var g = el("div", "ll-ticks"); lists.names().forEach(function (n) { var x = lists.folderOf(n), b = tickRow("checkbox", n, x && x.id !== mine1 ? "now in " + x.name : ""); b.addEventListener("click", function () { var i = on.indexOf(n); if (i < 0) on.push(n); else on.splice(i, 1); flip(b, i < 0); }); flip(b, on.indexOf(n) >= 0); g.append(b); }); return g;
       }
-      function why(r, name) { return r.lost ? NOFOLDERS : r.newer ? "The folders in this database were made by a newer version of the theme. Reload the page, then try again." : r.taken ? "There is already a folder called \u201C" + name + "\u201D." : "Somebody deleted or renamed it a moment ago."; }
+      function why(r, name) { return r.lost ? NOFOLDERS : r.newer ? "These groups were made by a newer version of the theme. Reload the page, then try again." : r.taken ? "There is already a group called \u201C" + name + "\u201D." : "Somebody deleted or renamed it a moment ago."; }
       function foldered(run, name, done) { return change(run, function (r) { dirty = true; if (r && !r.made) return why(r, name); done(r); }); }
       function newFolder() {
         var f = field("Name", { max: 40, hint: "Anime" }), on = [];
-        card1("New folder", "", { go: "Make the folder", fields: [f, el("p", "ll-lab", "Which lists go in it"), ticks(on)], run: function () { var n = f.box.value.trim(); return n ? foldered(function () { return lists.makeFolder(n, on); }, n, function (r) { unfolded[r.made] = 1; toast("Made the folder \u201C" + n + "\u201D"); }) : Promise.resolve(AGAIN); } });
+        card1("New group", "", { go: "Create the group", fields: [f, el("p", "ll-lab", "Which lists go in it"), ticks(on)], run: function () { var n = f.box.value.trim(); return n ? foldered(function () { return lists.makeFolder(n, on); }, n, function (r) { unfolded[r.made] = 1; toast("Group \u201C" + n + "\u201D created"); }) : Promise.resolve(AGAIN); } });
       }
       function chooseLists(f) {
-        var on = f.lists.slice(); card1("Lists in \u201C" + f.name + "\u201D", "A list is in one folder at most.", { go: "Save", fields: [ticks(on, f.id)], run: function () { return foldered(function () { return lists.fillFolder(f.id, on.filter(function (n) { return f.lists.indexOf(n) < 0; }), f.lists.filter(function (n) { return on.indexOf(n) < 0; })); }, "", function () {}); } });
+        var on = f.lists.slice(); card1("Lists in \u201C" + f.name + "\u201D", "A list can be in only one group.", { go: "Save", fields: [ticks(on, f.id)], run: function () { return foldered(function () { return lists.fillFolder(f.id, on.filter(function (n) { return f.lists.indexOf(n) < 0; }), f.lists.filter(function (n) { return on.indexOf(n) < 0; })); }, "", function () {}); } });
       }
       function moveTo(name) {
-        var x = lists.folderOf(name), was = x ? x.id : "", to = was, g = el("div", "ll-ticks"), nf = field("Or a new folder", { max: 40, hint: "Name" }), rows1 = []; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "Folder");
+        var x = lists.folderOf(name), was = x ? x.id : "", to = was, g = el("div", "ll-ticks"), nf = field("Or a new group", { max: 40, hint: "Name" }), rows1 = []; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "Group");
         function mark() { rows1.forEach(function (r) { flip(r[1], !nf.box.value.trim() && r[0] === to); }); }
-        [{ id: "", name: "No folder" }].concat(lists.folders()).forEach(function (f) { var b = tickRow("radio", f.name); b.addEventListener("click", function () { to = f.id; nf.box.value = ""; mark(); }); rows1.push([f.id, b]); g.append(b); }); nf.box.addEventListener("input", mark); mark();
+        [{ id: "", name: "No group" }].concat(lists.folders()).forEach(function (f) { var b = tickRow("radio", f.name); b.addEventListener("click", function () { to = f.id; nf.box.value = ""; mark(); }); rows1.push([f.id, b]); g.append(b); }); nf.box.addEventListener("input", mark); mark();
         card1("Move \u201C" + name + "\u201D", "", { go: "Move", fields: [g, nf], run: function () {
           var n = nf.box.value.trim(), t = lists.folder(to); if (!n && to === was) return Promise.resolve();
-          return foldered(function () { return n ? lists.makeFolder(n, [name]) : lists.place(name, to); }, n, function (r) { if (r) to = r.made; if (to) unfolded[to] = 1; toast(to ? "Moved to \u201C" + (n || t.name) + "\u201D" : "Not in a folder any more"); });
+          return foldered(function () { return n ? lists.makeFolder(n, [name]) : lists.place(name, to); }, n, function (r) { if (r) to = r.made; if (to) unfolded[to] = 1; toast(to ? "Moved to \u201C" + (n || t.name) + "\u201D" : "No longer in a group"); });
         } });
       }
+      function before1(of, is, name) { // what the Station plays before each video of it
+        var now1 = lists.bumpSet(of, is), f = of === "list" && lists.folderOf(is), up1 = f ? lists.bumpSet("group", f.id) : null, to = now1, g = el("div", "ll-ticks"), rows1 = []; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "List"); if (up1 === is) up1 = null;
+        (up1 ? [[null, "Same as the group", "one from " + up1], ["", "Nothing"]] : [[null, "Nothing"]]).concat(lists.names().filter(function (n) { return of !== "list" || n !== is; }).map(function (n) { return [n, n]; })).forEach(function (x) { var b = tickRow("radio", x[1], x[2]); b.addEventListener("click", function () { to = x[0]; rows1.forEach(function (r) { flip(r[1], r[0] === to); }); }); rows1.push([x[0], b]); flip(b, x[0] === (up1 || now1 !== "" ? now1 : null)); g.append(b); });
+        card1("Before each video from \u201C" + name + "\u201D, play one from:", "The Station does this, for example for the short clips between two episodes.", { go: "Save", fields: [g], run: function () { if (to === now1) return Promise.resolve(); return change(function () { return lists.setBump(of, is, to); }, function (r) {
+          dirty = true; if (r) return r.lost ? "This database can\u2019t save this setting. Your lists are all still there." : r.newer ? NOTDONE.newer : "Somebody deleted or renamed it a moment ago."; var b = to === null ? up1 : to; toast(b ? "Before each video from \u201C" + name + "\u201D: one from \u201C" + b + "\u201D" : "Nothing plays before the videos from \u201C" + name + "\u201D any more");
+        }); } });
+      }
+      function beforeRow(of, is, name) { var b = of === "list" ? lists.bumpOf(is) : lists.bumpSet("group", is); return row("Before each video\u2026", function () { shut(); before1(of, is, name); }, { small: b ? "One from \u201C" + b + "\u201D" : "Nothing" }); }
       function folderMenu(f) { return function (line, head) {
-        head(f.name); add(pop, row("Choose its lists\u2026", function () { shut(); chooseLists(f); }), row("New list in here\u2026", function () { shut(); newList(f); })); line();
-        add(pop, row("Rename\u2026", function () { shut(); var n = field("Name", { max: 40, is: f.name }); card1("Rename this folder", "", { go: "Rename", fields: [n], run: function () { var t = n.box.value.trim(); return t ? foldered(function () { return lists.nameFolder(f.id, t); }, t, function () {}) : Promise.resolve(AGAIN); } }); }),
-          row("Delete the folder\u2026", function () { shut(); card1("Delete the folder \u201C" + f.name + "\u201D?", "Only the folder goes. " + (f.lists.length ? "Its " + count(f.lists.length, "list") + (f.lists.length === 1 ? " stays" : " stay") + ", outside any folder." : "There is no list in it."), { go: "Delete the folder", danger: 1, run: function () { return foldered(function () { return lists.dropFolder(f.id); }, "", function () {}); } }); }, { danger: 1 }));
+        head(f.name); add(pop, row("Choose its lists\u2026", function () { shut(); chooseLists(f); }), row("New list in here\u2026", function () { shut(); newList(f); }), f.lists.length ? beforeRow("group", f.id, f.name) : null); line();
+        add(pop, row("Rename\u2026", function () { shut(); var n = field("Name", { max: 40, is: f.name }); card1("Rename this group", "", { go: "Rename", fields: [n], run: function () { var t = n.box.value.trim(); return t ? foldered(function () { return lists.nameFolder(f.id, t); }, t, function () {}) : Promise.resolve(AGAIN); } }); }),
+          row("Delete the group\u2026", function () { shut(); card1("Delete the group \u201C" + f.name + "\u201D?", f.lists.length ? "Deleting the group won\u2019t delete its " + (f.lists.length === 1 ? "list. It\u2019ll" : count(f.lists.length, "list") + ". They\u2019ll") + " be outside any group." : "There is no list in it.", { go: "Delete the group", danger: 1, run: function () { return foldered(function () { return lists.dropFolder(f.id); }, "", function () {}); } }); }, { danger: 1 }));
       }; }
       function folderRow(f) {
         var on = !!unfolded[f.id], n = f.lists.reduce(function (s, x) { return s + lists.live(x).length; }, 0), m = button("ll-btn", "", function () { menu(folderMenu(f), m); }, "Choose its lists, rename or delete " + f.name), b = button("ll-name", "", function () { unfolded[f.id] = !on; body1(); var h = one(".ll-folder[data-is=\"" + CSS.escape(f.id) + "\"] .ll-name", part); if (h) h.focus({ preventScroll: true }); }), tile = el("span", "ll-ftile"), pic = null, r, g;
@@ -3241,14 +3302,13 @@ var LAMPLIGHT_SETTINGS = {
         r = add(el("div", "ll-saved ll-folder" + (on ? " ll-on" : "")), tile, add(b, el("strong", "", f.name), el("small", "", count(f.lists.length, "list") + " \u00B7 " + videos(n))), on ? add(el("span", "ll-pair"), m) : null); r.dataset.is = f.id; part.append(r); if (!on) return;
         g = el("div", "ll-infold"); f.lists.forEach(function (x) { g.append(listRow(x)); }); if (!f.lists.length) add(g, el("p", "ll-hint", "Nothing in it yet."), button("ll-pill", "Choose its lists\u2026", function () { chooseLists(f); })); part.append(g);
       }
-      function line2(t, all) { // the grey line of a list. A connected one has the cloud, and the name of the site at the end
-        var s = el("small", "", all.length ? "" : t), sites = all.map(function (f) { return f.site; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(", "), say = "Connected to " + (all.length > 1 ? all.length + " online folders" : "an online folder") + (sites ? " on " + sites : ""), parts = t.split(" \u00B7 "); if (!all.length) return s;
-        s.className = "ll-linked"; s.append(ic("cloud")); parts.forEach(function (x, i) { add(s, el("span", /^\d/.test(x) ? "ll-one" : "", x + (i < parts.length - 1 || sites ? " \u00B7" : "")), " "); }); /* it breaks between these, not inside */ if (sites) { sites = el("span", "ll-site", sites); sites.setAttribute("aria-hidden", "true"); s.append(sites); } return add(s, el("span", "ll-heard", ". " + say));
+      function line2(t, all) { // the grey line of a list. A connected one has the cloud
+        var s = el("small", "", all.length ? "" : t); if (!all.length) return s; s.className = "ll-linked"; s.append(ic("cloud")); t.split(" \u00B7 ").forEach(function (x, i, a) { add(s, el("span", /^\d/.test(x) ? "ll-one" : "", x + (i < a.length - 1 ? " \u00B7" : "")), " "); }); return s; // it breaks between these, not inside
       }
       function listRow(n, where2) {
         var all = lists.items(n), live1 = lists.live(n), a = el("span", "ll-stack"), l = length(live1, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; }), go1 = null;
         all.filter(function (m) { return ground.preview(m); }).slice(0, 3).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
-        add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + sum2(all, live1, l), lists.sources(n))); if (lists.allowed() && live1.length) { go1 = button("ll-pill", "Add\u2026", function () { menu(function (line, head) { addPage(n, live1, line, head); }, go1); }, "Add videos from " + n); go1.setAttribute("aria-haspopup", "menu"); } return add(el("div", "ll-saved"), a, b, go1);
+        var from2 = lists.sources(n); add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + (from2.length ? say2("row", { site: from2[0].site, videos: sum2(all, live1, "") }) : sum2(all, live1, l)), from2)); if (lists.allowed() && live1.length) { go1 = button("ll-pill", "Add\u2026", function () { menu(function (line, head) { addPage(n, live1, line, head); }, go1); }, "Add videos from " + n); go1.setAttribute("aria-haspopup", "menu"); } return add(el("div", "ll-saved"), a, b, go1);
       }
       /* ----- CyTube's own playlists, kept in a person's account. CyTube sends them when somebody comes in and after every change, so nothing here asks for them.
          Its server (src/channel/playlist.js) writes over a playlist of the same name without a word, and says nothing at all to somebody who may not add one ----- */
@@ -3333,7 +3393,7 @@ var LAMPLIGHT_SETTINGS = {
           further = grow(part, all, function (x) { return entry(x[0], "", picks1 ? x[1] : null); }); return;
         }
         if (!w) lists.folders().forEach(folderRow);
-        var loose = lists.names().filter(function (n) { return w ? fits(n) : !lists.folderOf(n); }); if (!w && loose.length && lists.folders().length) part.append(el("p", "ll-sep", "Not in a folder"));
+        var loose = lists.names().filter(function (n) { return w ? fits(n) : !lists.folderOf(n); }); if (!w && loose.length && lists.folders().length) part.append(el("p", "ll-sep", "Not in a group"));
         loose.forEach(function (n) { var f = w && lists.folderOf(n); part.append(listRow(n, f ? f.name : "")); });
         if (w) { // and the videos in all of them
           var hits = [], got = {}; lists.names().forEach(function (n) { lists.items(n).forEach(function (m) { if (m.key && !got[m.key] && lists.title(m) && fits(lists.title(m))) { got[m.key] = 1; hits.push([m, n]); } }); });
@@ -3356,20 +3416,20 @@ var LAMPLIGHT_SETTINGS = {
         if ((!openL || !s.ready) && !(stacked && s.ready)) stayBar(s.ready); if (!s.ready) return void add(box, el("p", "ll-hint", s.bad || "Getting your lists\u2026"), s.bad ? add(el("div", "ll-where ll-pad"), button("ll-pill ll-main", "Try again", function () { lists.pull().catch(function () {}); }), button("ll-pill", "Disconnect\u2026", leave)) : null);
         if (openL && lists.names().indexOf(openL) < 0) { openL = ""; if (!stacked) stayBar(true); } if (!openL || picks1 && (picks1.of !== openL || picks1.sig !== lists.sig(openL))) picks1 = null; // changed by somebody meanwhile: the ticks would sit on other videos
         var name = openL, all = name ? lists.items(name) : [], top = el("div", "ll-ltop"), more = button(name ? "ll-btn" : "ll-pill", name ? "" : "List settings\u2026", function () { menu(name ? listPage : allPage, more); }, name ? "Add links, move, rename or delete this list" : "Reload the lists, invite somebody, disconnect"); if (name) more.append(ic("more")); more.setAttribute("aria-haspopup", "menu"); whites = 0;
-        if (name) add(top, add(button("ll-up1", "", function () { openL = ""; words = ""; draw(); }), ic("back"), el("span", "", "All lists")), more); else if (stacked) { top.className = "ll-btns"; add(top, newB(), button("ll-pill", "New folder\u2026", newFolder), lists.script() ? add(button("ll-pill ll-across", "", newOnline), ic("cloud"), el("span", "", "Connect an online folder\u2026")) : null, add(el("div", "ll-across ll-r3"), theirs() ? ownB() : null, finder("Search"))); } else add(top, finder("Search your lists")); if (!name && stacked) { btns = top; seat(); } else box.append(top);
+        if (name) add(top, add(button("ll-up1", "", function () { openL = ""; words = ""; draw(); }), ic("back"), el("span", "", "All lists")), more); else if (stacked) { top.className = "ll-btns"; add(top, newB(), button("ll-pill", "New group\u2026", newFolder), add(button("ll-pill ll-across", "", newOnline), ic("cloud"), el("span", "", say2("btn"))), add(el("div", "ll-across ll-r3"), theirs() ? ownB() : null, finder("Search"))); } else add(top, finder("Search your lists")); if (!name && stacked) { btns = top; seat(); } else box.append(top);
         if (s.bad) box.append(el("p", "ll-hint", "These are from earlier. " + s.bad));
-        if (!name && s.ours === "newer") box.append(el("p", "ll-hint", "The folders in this database were made by a newer version of the theme. Reload the page to see them."));
-        if (name && !picks1) srcPart(name).forEach(function (x) { box.append(x); }); else if (!name) strays().forEach(function (x) { box.append(x); });
-        if (name && !all.length) { rows = []; box.append(emptyPart(name)); box.scrollTop = y; return; }
-        if (picks1) add(box, cutBar(name), finder("Search in this list")); else if (name) { if (lists.allowed()) box.append(adding(name, lists.live(name))); else box.append(el("p", "ll-hint", "You can look, but only people allowed to add videos can use these here.")); box.append(finder("Search in this list")); }
+        if (!name && s.ours === "newer") box.append(el("p", "ll-hint", "These groups were made by a newer version of the theme. Reload the page to see them."));
+        if (!name) strays().forEach(function (x) { box.append(x); });
+        if (name && !all.length) { rows = []; if (lists.sources(name).length) add(box, srcPart(name)[0]); box.append(emptyPart(name)); box.scrollTop = y; return; }
+        if (picks1) add(box, cutBar(name), finder("Search in this list")); else if (name) { var src1 = srcPart(name); if (lists.allowed()) box.append(adding(name, lists.live(name))); else box.append(el("p", "ll-hint", "You can look, but only people allowed to add videos can use these here.")); src1.forEach(function (x) { box.append(x); }); box.append(finder("Search in this list")); }
         part = el("div", "ll-part"); box.append(part); body1(); box.scrollTop = y;
-        if (!name) add(box, add(el("div", "ll-where ll-pad"), stacked ? null : button("ll-pill", "New folder\u2026", newFolder), !stacked && lists.script() ? button("ll-pill", "Connect an online folder\u2026", newOnline) : null, button("ll-pill", "Save the current queue as a list\u2026", saveAs), more));
+        if (!name) add(box, add(el("div", "ll-where ll-pad"), stacked ? null : button("ll-pill", "New group\u2026", newFolder), !stacked ? button("ll-pill", say2("btn"), newOnline) : null, button("ll-pill", "Save the current queue as a list\u2026", saveAs), more));
       }
       var whites = 0; function white() { return whites++ ? "" : " ll-main"; } // one button in sight is white: the one that matters most, which is the first to ask
       function emptyPart(name) { // what somebody can do with a list that has nothing in it yet
         var d = add(el("div", "ll-empty"), el("p", "", "This list is empty.")), was = lists.sig(name) /* the list as it is shown here. While a button is held this stays in sight, whatever somebody else puts in */, s1; if (!lists.allowed()) return d;
         s1 = button("ll-pill", "Save the current queue here\u2026", function () { saveHere(name, was); }); function fill() { s1.hidden = !id("queue").children.length; } fill(); rows.push(fill);
-        return add(d, button("ll-pill" + white(), "Add video links\u2026", function () { addLinks(name); }), lists.script() ? button("ll-pill", "Connect an online folder\u2026", function () { hookUp(name); }) : null, s1);
+        return add(d, button("ll-pill" + white(), "Add video links\u2026", function () { addLinks(name); }), button("ll-pill", say2("btn"), function () { hookUp(name); }), s1);
       }
       function saveHere(name, was) {
         var q = mine1(); if (!q.urls.length) return toast("There is nothing in the queue to save.");
@@ -3403,7 +3463,7 @@ var LAMPLIGHT_SETTINGS = {
       window.addEventListener("hashchange", function () { var t = linked(); if (t) invited(t); }); // the link opened in a tab that is in the room already
       function allPage(line) { pop.append(row("Reload the lists", function () { shut(); lists.pull().catch(function () {}); })); line(); pop.append(row("Copy invite link", function () { shut(); copyLink(); }, { small: "Connects a friend to these lists. Anyone with this link can read them, and change them if the database has no key." })); line(); pop.append(row("Disconnect\u2026", function () { shut(); leave(); })); }
       function listPage(line) {
-        var name = openL; add(pop, row("Add links\u2026", function () { shut(); addLinks(name); }), row("Remove videos\u2026", function () { shut(); picks1 = { of: name, sig: lists.sig(name), on: {} }; draw(); }, { off: !lists.items(name).length }), row("Move to a folder\u2026", function () { shut(); moveTo(name); }), lists.script() ? row("Connect an online folder\u2026", function () { shut(); hookUp(name); }) : null); line();
+        var name = openL; add(pop, row("Add links\u2026", function () { shut(); addLinks(name); }), row("Remove videos\u2026", function () { shut(); picks1 = { of: name, sig: lists.sig(name), on: {} }; draw(); }, { off: !lists.items(name).length }), row("Move to a group\u2026", function () { shut(); moveTo(name); }), beforeRow("list", name, name), row(say2("btn"), function () { shut(); hookUp(name); })); line();
         add(pop, row("Rename\u2026", function () { shut(); rename(); }), row("Replace with the current queue\u2026", function () { shut(); var was = lists.sig(name), q = mine1(); if (!q.urls.length) return toast("There is nothing in the queue to save."); card1("Replace \u201C" + name + "\u201D?", "It has " + videos(lists.items(name).length) + ". They go, and the " + n1(q.urls.length) + " in the current queue take their place." + left(q.no), { go: "Replace", danger: 1, run: function () { return put(name, was); } }); }));
         line(); pop.append(row("Delete\u2026", function () { shut(); removing(name); }, { danger: 1 }));
       }
@@ -3411,7 +3471,7 @@ var LAMPLIGHT_SETTINGS = {
       function marks() { if (!onTab("lists") || !rows.length) return; here = lists.queued(); rows.forEach(function (f) { f(); }); }
       function linked1() { body.classList.toggle("ll-haslists", lists.is().connected); inSight(); }
       var soon; linked1(); lists.on(function (what) { linked1();
-        if (what === "plain") return toast(NOFOLDERS); if (what === "job") return strip(); if (what && what.lost) return result(what);
+        if (what === "plain") return toast(NOFOLDERS); if (what === "job") return strip(); if (what === "reads" && reading1()) { what = lists.reading(); if (what && one(".ll-reads", box)) readNow(one(".ll-reads", box), what); return; } if (what && what.lost) return result(what);
         if (what === "doc" && lists.is().ready && onTab("lists")) lists.library(); if (what === "busy") return;
         clearTimeout(soon); soon = setTimeout(draw, what === "titles" ? 50 : 0);
       });
@@ -3496,19 +3556,19 @@ var LAMPLIGHT_SETTINGS = {
   })();
 
   /* ===== the station: the room as a TV channel =====
-     One browser is the station: a moderator's page that keeps videos from the saved lists in Up Next, about three hours ahead, right after what is playing.
+     One browser is the station: a moderator's page that keeps videos from the saved lists in Up Next, one hour or three ahead, right after what is playing.
      The room knows it from chat lines, as with the wheel, and chat's order decides: the first Start counts, and the first "took over". When the station's page goes,
      another moderator's page carries on by itself: from the same lists if they are connected there, or else from the running order the station has been sharing.
      That goes as private messages from the station's own page to moderators' pages: links and the names of lists, never the database's address.
      Everything here counts only from somebody who may run the station by CyTube's own ranks. What a member says or sends changes nothing. */
   var station = (function () {
     var K = frame.kit, KEY = "station_" + (CHANNEL.name || ""), MANY = { 1: ["1 ad", 1, 1], 2: ["2 or 3", 2, 3], 3: ["4 to 6", 4, 6] }, NEVER = /^(yp|li|tw|rt|hl|cu|cm)$/; // whole playlists, and what never ends
-    var rules = { ahead: 3 * 3600, most: 100, grace: 20000, step: 1500, sure: 2500, share: 180000, ask: 6000, gap: 900000 }, air = null, me = null, shared = null, rest = null, catching = null, halted = null, ended = false, down = false, rejoin = false, dead = false, claiming = "", beat = Date.now(), bye = "", note1 = "", more = false, told = {}, began = false, box = el("section", "ll-station"), strip = el("div", "ll-feed ll-onair");
-    var own = $.extend({ shows: null, ads: null, every: 1, many: 2, order: "mixed", hours: 0, pos: {}, used: {} }, load(KEY, null));
+    var rules = { ahead: 0, order: 3 * 3600, most: 100, grace: 20000, step: 1500, sure: 2500, share: 180000, ask: 6000, gap: 900000 }, air = null, me = null, shared = null, rest = null, catching = null, halted = null, ended = false, down = false, rejoin = false, dead = false, claiming = "", beat = Date.now(), bye = "", note1 = "", more = false, told = {}, began = false, box = el("section", "ll-station"), strip = el("div", "ll-feed ll-onair");
+    var own = $.extend({ shows: null, ads: null, movies: null, every: 1, many: 2, films: 3, hold: 1, order: "mixed", hours: 0, pos: {}, used: {} }, load(KEY, null)), PARTS = ["shows", "movies", "ads"], HOLD = [1, 3], FILMS = [1, 2, 3, 5];
     (function () { // whatever is in this browser's storage, these come out in the shape the rest expects
-      function set1(x) { return !!x && typeof x === "object" && !Array.isArray(x); } ["shows", "ads"].forEach(function (k) { own[k] = Array.isArray(own[k]) ? own[k].filter(function (n) { return typeof n === "string"; }) : null; }); if (own.shows && !own.ads) own.ads = [];
+      function set1(x) { return !!x && typeof x === "object" && !Array.isArray(x); } ["shows", "ads"].forEach(function (k) { own[k] = Array.isArray(own[k]) ? own[k].filter(function (n) { return typeof n === "string"; }) : null; }); if (own.shows && !own.ads) own.ads = []; own.movies = texts(own.movies); if (HOLD.indexOf(own.hold) < 0) own.hold = 1; if (FILMS.indexOf(own.films) < 0) own.films = 3;
       if (!has(MANY, own.every)) own.every = 1; if (!has(MANY, own.many)) own.many = 2; if (own.order !== "order") own.order = "mixed"; if ([0, 3, 6].indexOf(own.hours) < 0) own.hours = 0;
-      ["showsF", "adsF"].forEach(function (k) { own[k] = texts(own[k]); }); own.pos = Object.assign(bare(), set1(own.pos) ? own.pos : null); own.used = Object.assign(bare(), set1(own.used) ? own.used : null); Object.keys(own.pos).forEach(function (n) { if (!(own.pos[n] >= 0)) delete own.pos[n]; }); Object.keys(own.used).forEach(function (n) { if (!set1(own.used[n])) delete own.used[n]; }); // by the names of lists, and one may be called "constructor"
+      ["showsF", "adsF", "moviesF"].forEach(function (k) { own[k] = texts(own[k]); }); own.pos = Object.assign(bare(), set1(own.pos) ? own.pos : null); own.used = Object.assign(bare(), set1(own.used) ? own.used : null); Object.keys(own.pos).forEach(function (n) { if (!(own.pos[n] >= 0)) delete own.pos[n]; }); Object.keys(own.used).forEach(function (n) { if (!set1(own.used[n])) delete own.used[n]; }); // by the names of lists, and one may be called "constructor"
     })();
     function keepOwn() { store(KEY, own); }
     function able1() { return may("WHO_CAN_RUN_THE_STATION") && hasPermission("playlistadd"); }
@@ -3520,18 +3580,19 @@ var LAMPLIGHT_SETTINGS = {
     function texts(x) { return Array.isArray(x) ? x.filter(function (t) { return typeof t === "string"; }) : []; }
 
     /* ----- what plays: single lists, and folders taken whole -----
-       wish: { shows, ads: lists by name, showsF, adsF: folders by their id }. A list that was picked for the other part by itself isn't in its folder's.
-       cfg.shows and cfg.ads are the lists that come out of it, by name: they are what plays, and what version H2 and before know. cfg.was: the lists each folder had when it was last seen */
-    var OTHER = { shows: "ads", ads: "shows" };
-    function wishOf(x, shows, ads) { return x && typeof x === "object" ? { shows: texts(x.shows), ads: texts(x.ads), showsF: texts(x.showsF), adsF: texts(x.adsF) } : { shows: shows.slice(), ads: ads.slice(), showsF: [], adsF: [] }; }
+       wish: { shows, ads, movies: lists by name, showsF, adsF, moviesF: folders by their id }. A list that was picked for another part by itself isn't in its folder's, nor is the one its group plays before each video.
+       cfg.shows, cfg.ads and cfg.movies are the lists that come out of it, by name: they are what plays, and what version H2 and before know. cfg.was: the lists each folder had when it was last seen */
+    function others(k) { return PARTS.filter(function (x) { return x !== k; }); }
+    function reach() { return rules.ahead || (me && me.cfg.hold || 1) * 3600; } // how much is kept in Up Next, in seconds
+    function wishOf(x, shows, ads, movies) { return x && typeof x === "object" ? { shows: texts(x.shows), ads: texts(x.ads), movies: texts(x.movies), showsF: texts(x.showsF), adsF: texts(x.adsF), moviesF: texts(x.moviesF) } : { shows: shows.slice(), ads: ads.slice(), movies: (movies || []).slice(), showsF: [], adsF: [], moviesF: [] }; }
     function chosen(w, k, was) {
       var all = lists.names(), got = bare(), out = []; function put(n) { if (!got[n] && all.indexOf(n) >= 0) { got[n] = 1; out.push(n); } } w[k].forEach(put);
-      w[k + "F"].forEach(function (id1) { var f = lists.folder(id1); if (f && was) was[id1] = { name: f.name, lists: f.lists.slice() }; (f ? f.lists : was && has(was, id1) ? was[id1].lists : []).forEach(function (n) { if (w[OTHER[k]].indexOf(n) < 0) put(n); }); }); return out;
+      w[k + "F"].forEach(function (id1) { var f = lists.folder(id1); if (f && was) was[id1] = { name: f.name, lists: f.lists.slice() }; (f ? f.lists : was && has(was, id1) ? was[id1].lists : []).forEach(function (n) { if (!lists.bumped(n) && !others(k).some(function (o) { return w[o].indexOf(n) >= 0; })) put(n); }); }); return out;
     }
-    function config(w, o) { var c = { shows: [], ads: [], every: o.every, many: o.many, order: o.order, wish: w, was: {} }; c.shows = chosen(w, "shows", c.was); c.ads = chosen(w, "ads", c.was); return c; }
-    function held1(c, old) { var w = c.wish; w.showsF.concat(w.adsF).forEach(function (k) { var f = lists.folder(k); if (f) c.was[k] = { name: f.name, lists: f.lists.slice() }; else if (old && has(old, k) && !has(c.was, k)) c.was[k] = old[k]; }); return c; } // another page's station: what its folders hold as long as they are there, in case this page has to go on with it
+    function config(w, o) { var c = { shows: [], ads: [], movies: [], every: o.every, many: o.many, films: o.films, hold: o.hold, order: o.order, wish: w, was: {} }; PARTS.forEach(function (k) { c[k] = chosen(w, k, c.was); }); return c; }
+    function held1(c, old) { var w = c.wish; w.showsF.concat(w.adsF, w.moviesF).forEach(function (k) { var f = lists.folder(k); if (f) c.was[k] = { name: f.name, lists: f.lists.slice() }; else if (old && has(old, k) && !has(c.was, k)) c.was[k] = old[k]; }); return c; } // another page's station: what its folders hold as long as they are there, in case this page has to go on with it
     function unheld(c) { // a folder that was gone before this page ever saw it: the lists that play and come from nothing else are its lists. Its name isn't known, so they are said by their own
-      var w = c.wish; ["shows", "ads"].forEach(function (k) {
+      var w = c.wish; PARTS.forEach(function (k) {
         var no = w[k + "F"].filter(function (x) { return !lists.folder(x) && !has(c.was, x); }), from1 = bare(), rest1; if (!no.length) return; w[k].forEach(function (n) { from1[n] = 1; });
         w[k + "F"].forEach(function (x) { var f = lists.folder(x); (f ? f.lists : []).concat(has(c.was, x) ? c.was[x].lists : []).forEach(function (n) { from1[n] = 1; }); });
         rest1 = c[k].filter(function (n) { return !from1[n]; }); no.forEach(function (x, i) { c.was[x] = { name: "", lists: i ? [] : rest1 }; });
@@ -3539,9 +3600,25 @@ var LAMPLIGHT_SETTINGS = {
     }
     function follow() { // folders change while the station runs: it goes on with what is in them now. One that is gone keeps the lists it had
       if (me && me.plan.some(function (p) { return lists.dead(p.m.key); })) { me.plan = me.plan.filter(function (p) { return !lists.dead(p.m.key); }); keepOn(); } // missing from its folder since
-      var c = me && me.cfg, s, a, keys; if (!c || !c.wish || !lists.is().ready || me.seen === lists.stamp()) return; me.seen = lists.stamp(); var w = c.wish, all = w.showsF.concat(w.adsF);
-      if (!all.length) return; unheld(c); s = chosen(w, "shows", c.was); a = chosen(w, "ads", c.was); if (!s.length || same1(s, c.shows) && same1(a, c.ads)) return;
-      c.shows = s; c.ads = a; keys = [bare(), bare()]; [a, s].forEach(function (l, i) { l.forEach(function (n) { lists.items(n).forEach(function (m) { keys[i][m.key] = 1; }); }); }); me.plan = me.plan.filter(function (p) { return keys[p.show ? 1 : 0][p.m.key]; }); keepOn();
+      var c = me && me.cfg, s, a, v, keys, b; if (!c || !c.wish || !lists.is().ready || me.seen === lists.stamp()) return; me.seen = lists.stamp(); var w = c.wish, all = w.showsF.concat(w.adsF, w.moviesF);
+      if (all.length) {
+        unheld(c); s = chosen(w, "shows", c.was); a = chosen(w, "ads", c.was); v = chosen(w, "movies", c.was);
+        if ((s.length || v.length) && !(same1(s, c.shows) && same1(a, c.ads) && same1(v, c.movies))) {
+          c.shows = s; c.ads = a; c.movies = v; keys = [bare(), bare()]; [a.concat(bumpers(c)), s.concat(v)].forEach(function (l, i) { l.forEach(function (n) { lists.items(n).forEach(function (m) { keys[i][m.key] = 1; }); }); });
+          me.plan = me.plan.filter(function (p) { return keys[p.show ? 1 : 0][p.m.key]; }).filter(function (p, i, l) { return !p.bump || !!l[i + 1] && l[i + 1].show; }); keepOn();
+        }
+      }
+      b = mains(c).map(function (n) { return n + "\n" + lists.bumpOf(n); }).join("\n"); if (me.bumps !== undefined && me.bumps !== b) replan(); me.bumps = b; // somebody has changed what comes before each video
+    }
+    function mains(c) { return c.shows.concat(c.movies || []); }
+    function bumpers(c) { return mains(c).map(lists.bumpOf).filter(function (n, i, l) { return n && l.indexOf(n) === i; }); }
+    function film1(key) { return (me.cfg.movies || []).some(function (n) { return lists.items(n).some(function (m) { return m.key === key; }); }); }
+    function recount() { // how many shows since the last movie: only the end of the running order may have been told
+      var n = 0, seen1 = false; if (!stocked(me.cfg)) return; me.items.slice().sort(function (a, b) { return at(a.uid) - at(b.uid); }).map(function (x) { return [x.key, x.show]; }).concat(coming1().map(function (p) { return [p.m.key, p.show]; })).forEach(function (x) { if (!x[1]) return; if (film1(x[0])) { n = 0; seen1 = true; } else n++; }); me.since = seen1 ? n : Math.max(n, me.since);
+    }
+    function replan() { // the running order is made anew. What is in Up Next stays, and a break that has begun is finished
+      var i = 0, p = me.plan; while (p[i] && !p[i].show && !p[i].bump) i++; p.slice(i).forEach(function (x) { if (!x.show) return; me.shown = Math.max(0, me.shown - 1); if (film1(x.m.key)) me.filmed = Math.max(0, me.filmed - 1); }); me.plan = p.slice(0, i);
+      me.since = 0; recount(); keepOn();
     }
     function same1(a, b) { return a.join("\n") === b.join("\n"); }
     function there() { var o = {}; up.line.forEach(function (q) { o[q.key] = 1; }); return o; }
@@ -3598,21 +3675,21 @@ var LAMPLIGHT_SETTINGS = {
         var w = c.wish, f = w && lists.is().ready ? w[k + "F"].filter(function (x) { return has(c.was, x) && c.was[x].name; }) : [], inF = bare(); if (!f.length) return c[k].map(function (n) { return cut(n, 40); });
         f = f.map(function (x) { var l = c.was[x].lists.filter(function (n) { return w[k].indexOf(n) < 0 && c[k].indexOf(n) >= 0; }); l.forEach(function (n) { inF[n] = 1; }); return l.length ? cut(c.was[x].name, 40) + " (" + count(l.length, "list") + ")" : ""; }).filter(Boolean); return c[k].filter(function (n) { return !inF[n]; }).map(function (n) { return cut(n, 40); }).concat(f);
       }
-      return part("shows").join(SEP) + (c.ads.length ? ", with ads from " + part("ads").join(SEP) : "");
+      return part("shows").concat((c.movies || []).length ? part("movies").map(function (t) { return /\(\d+ lists?\)$/.test(t) ? t.replace(/\)$/, ", movies)") : t + " (movies)"; }) : []).join(SEP) + (c.ads.length ? ", with ads from " + part("ads").join(SEP) : "");
     }
 
     /* ----- being the station ----- */
     function asIs() { // all a page needs to go on with. due: in how many seconds it can come on at the earliest
       var due = {}, s = 0; for (var i = at(up.cur) + 1; i < up.line.length; i++) { due[up.line[i].uid] = s; s += up.line[i].secs || 0; }
-      return { by: CLIENT.name, page: PAGE, at: Date.now(), items: me.items.map(function (x) { return { uid: x.uid, key: x.key, show: x.show, due: due[x.uid] || 0, maybe: x.maybe ? 1 : 0 }; }), plan: coming1().map(packed), cfg: me.cfg, until: me.until, shown: me.shown };
+      return { by: CLIENT.name, page: PAGE, at: Date.now(), items: me.items.map(function (x) { return { uid: x.uid, key: x.key, show: x.show, due: due[x.uid] || 0, maybe: x.maybe ? 1 : 0 }; }), plan: coming1().map(packed), cfg: me.cfg, until: me.until, shown: me.shown, filmed: me.filmed, since: me.since };
     }
-    function keepOn() { if (!runs()) return; me.kept = Date.now(); store(KEY + "_on", asIs()); try { sessionStorage.setItem("lamplight_" + KEY + "_tab", "1"); } catch (e) { /* fine */ } }
-    function forget() { store(KEY + "_on", null); try { sessionStorage.removeItem("lamplight_" + KEY + "_tab"); } catch (e) { /* fine */ } }
-    function fresh(cfg) { return { sure: false, cfg: cfg, items: [], plan: [], waiting: {}, shown: 0, fails: 0, wait: 0, until: 0, sharedAt: -1e9, job: null, short: false, moving: {}, kept: 0, full: false }; }
+    function keepOn() { if (!runs()) return; me.kept = Date.now(); store(KEY + "_on", asIs()); tabStore(KEY + "_tab", "1"); }
+    function forget() { store(KEY + "_on", null); tabStore(KEY + "_tab", null); }
+    function fresh(cfg) { return { sure: false, cfg: cfg, items: [], plan: [], waiting: {}, shown: 0, filmed: 0, since: 0, fails: 0, wait: 0, until: 0, sharedAt: -1e9, job: null, short: false, moving: {}, kept: 0, full: false }; }
     function start() {
-      var all = lists.names(), has1 = function (n) { return all.indexOf(n) >= 0; }; own.shows = (own.shows || []).filter(has1); own.ads = (own.ads || []).filter(has1); note1 = "";
-      if (lists.is().ours === "ok") ["showsF", "adsF"].forEach(function (k) { own[k] = own[k].filter(function (x) { return !!lists.folder(x); }); }); var c = config(wishOf(own), own);
-      if (!able1() || me) return; if (down) { note1 = "This page isn\u2019t connected to the room right now."; return paint(); } if (!c.shows.length) { note1 = "Pick at least one list of shows."; return paint(); } if (lives() && !air.old) return paint();
+      var all = lists.names(), has1 = function (n) { return all.indexOf(n) >= 0; }; own.shows = (own.shows || []).filter(has1); own.ads = (own.ads || []).filter(has1); own.movies = own.movies.filter(has1); note1 = "";
+      if (lists.is().ours === "ok") ["showsF", "adsF", "moviesF"].forEach(function (k) { own[k] = own[k].filter(function (x) { return !!lists.folder(x); }); }); var c = config(wishOf(own), own);
+      if (!able1() || me) return; if (down) { note1 = "This page isn\u2019t connected to the room right now."; return paint(); } if (!mains(c).length) { note1 = "Pick at least one list of shows or movies."; return paint(); } if (lives() && !air.old) return paint();
       keepOwn(); forget(); rest = null; dead = false; me = fresh(c); me.until = own.hours ? Date.now() + own.hours * 36e5 : 0; send1("started the station: " + what(me.cfg)); paint();
     }
     function settle2() { // the room has heard me: long enough for a station I didn't know of to say so
@@ -3628,8 +3705,8 @@ var LAMPLIGHT_SETTINGS = {
       if (me && me.closing && holds()) { me.closing = false; note1 = "Chat didn\u2019t take the stop. Try again."; if (!me.sure) settle2(); } else if (me && !me.sure) lose(me.closing ? "" : "Chat didn\u2019t take the start. Try again."); else if (t.some(function (x) { return x.act === "stop"; })) note1 = "Chat didn\u2019t take the stop. Try again."; paint();
     }
     function become(from1) { // the room heard me take over
-      var s = shared, here1 = there(), items = still1(theirs(from1)); rest = null; me = fresh(s ? s.cfg : heardCfg()); me.sure = true; me.until = air.until || 0; me.shown = s ? s.shown : 0; me.items = items;
-      if (s) me.plan = s.plan.filter(function (p) { return !here1[p.m.key]; }); note1 = ""; keepOn(); paint(); setTimeout(tick, 50);
+      var s = shared, here1 = there(), items = still1(theirs(from1)); rest = null; me = fresh(s ? s.cfg : heardCfg()); me.sure = true; me.until = air.until || 0; me.shown = s ? s.shown : 0; me.filmed = s && s.filmed || 0; me.since = s && s.since || 0; me.items = items;
+      if (s) me.plan = s.plan.filter(function (p) { return !here1[p.m.key]; }); recount(); note1 = ""; keepOn(); paint(); setTimeout(tick, 50);
     }
     /* What the station that is gone has in Up Next. What it told me is certain. The rest is a guess (maybe), because the person who ran it adds videos of their own as well, out of the same lists and to play once:
        what is in the running order it told me, and what came after its last word. A guess counts as filled, but it is never moved or taken out: a video of somebody's own that goes is worse than one of the station's that stays, plays once and is gone */
@@ -3638,20 +3715,20 @@ var LAMPLIGHT_SETTINGS = {
       if (s) { s.plan.forEach(function (p) { keys[p.m.key] = p.show ? 2 : 1; }); up.line.forEach(function (x) { if (!got[x.uid] && x.temp && same(x.by, by) && keys[x.key]) all.push({ uid: x.uid, key: x.key, show: keys[x.key] === 2, maybe: true }); });
         // and what it added after its last word to me: newer than all of that, right behind it, and from the lists
         var top = 0, run = false; got = {}; all.forEach(function (x) { got[x.uid] = 1; top = Math.max(top, x.uid); });
-        if (top) up.line.slice(Math.max(0, i)).forEach(function (x) { if (got[x.uid]) run = true; else if (run = run && x.temp && x.uid > top && same(x.by, by) && lists.owns(x.key)) all.push({ uid: x.uid, key: x.key, maybe: true, show: s.cfg.shows.some(function (n) { return lists.items(n).some(function (m) { return !!m && m.key === x.key; }); }) }); }); return all; }
+        if (top) up.line.slice(Math.max(0, i)).forEach(function (x) { if (got[x.uid]) run = true; else if (run = run && x.temp && x.uid > top && same(x.by, by) && lists.owns(x.key)) all.push({ uid: x.uid, key: x.key, maybe: true, show: mains(s.cfg).some(function (n) { return lists.items(n).some(function (m) { return !!m && m.key === x.key; }); }) }); }); return all; }
       for (i = Math.max(0, i); i < up.line.length; i++) { q = up.line[i]; if (q.temp && same(q.by, by) && lists.owns(q.key)) all.push({ uid: q.uid, key: q.key, show: true, maybe: true }); else if (q.uid !== up.cur) break; } return all; // it told me nothing: the unbroken run from what is playing
     }
     function heardCfg() { // all I know is what was said in chat
-      var h = air ? air.what.split(", with ads from ") : [""], all = lists.names(), w = wishOf(null, [], []); ["shows", "ads"].forEach(function (k, i) { (h[i] || "").split(SEP).forEach(function (n) { if (all.indexOf(n) >= 0) return w[k].push(n); var m = /^(.+) \(\d+ lists?\)$/.exec(n), f = m && lists.folders().filter(function (x) { return cut(x.name, 40) === m[1]; })[0]; if (f) w[k + "F"].push(f.id); }); }); return config(w, own);
+      var h = air ? air.what.split(", with ads from ") : [""], all = lists.names(), w = wishOf(null, [], []); ["shows", "ads"].forEach(function (k, i) { (h[i] || "").split(SEP).forEach(function (n) { if (all.indexOf(n) >= 0) return w[k].push(n); var v = !i && /^(.+?)(?: \(movies\)|(\(\d+ lists?), movies\))$/.exec(n); if (v) { k = "movies"; n = v[1] + (v[2] ? v[2] + ")" : ""); if (all.indexOf(n) >= 0) { w.movies.push(n); k = "shows"; return; } } var m = /^(.+) \(\d+ lists?\)$/.exec(n), f = m && lists.folders().filter(function (x) { return cut(x.name, 40) === m[1]; })[0]; if (f) w[k + "F"].push(f.id); if (!i) k = "shows"; }); }); return config(w, own);
     }
     function coming() { var l = lists.is(); return l.connected && !l.ready && !l.bad; } // my lists are on their way
-    function stocked(cfg) { var all = lists.is().ready ? lists.names() : []; return !!cfg && cfg.shows.some(function (n) { return all.indexOf(n) >= 0; }); } // do I have its lists?
+    function stocked(cfg) { var all = lists.is().ready ? lists.names() : []; return !!cfg && mains(cfg).some(function (n) { return all.indexOf(n) >= 0; }); } // do I have its lists?
     function secs1(p) { return lists.secs(p.m) || (p.show ? 600 : 30); }
 
     // the running order: shows and breaks for the next hours after what is queued already
     function fill1() {
-      var total = me.plan.reduce(function (s, p) { return s + secs1(p); }, 0); if (total >= rules.ahead || me.plan.length >= 150 || !stocked(me.cfg)) return;
-      lists.fresh(); follow(); var all = lists.names(), c = me.cfg, busy = there(), n = 0, shows = c.shows.filter(function (x) { return all.indexOf(x) >= 0; }), ads = c.ads.filter(function (x) { return all.indexOf(x) >= 0; }), rows = bare();
+      var total = me.plan.reduce(function (s, p) { return s + secs1(p); }, 0); var want = rules.ahead || rules.order; if (total >= want || me.plan.length >= 150 || !stocked(me.cfg)) return;
+      lists.fresh(); follow(); var all = lists.names(), c = me.cfg, busy = there(), n = 0, had = function (x) { return all.indexOf(x) >= 0; }, shows = c.shows.filter(had), movies = (c.movies || []).filter(had), ads = c.ads.filter(had), rows = bare(), from2 = "";
       coming1().forEach(function (p) { busy[p.m.key] = 1; });
       function rowsOf(name) { return rows[name] = rows[name] || lists.live(name).filter(fit); }
       function one(name, order) {
@@ -3662,9 +3739,12 @@ var LAMPLIGHT_SETTINGS = {
         }
         var used = own.used[name] || {}; free = full.filter(function (m) { return !busy[m.key] && !used[m.key]; }); if (!free.length) { own.used[name] = {}; free = full.filter(function (m) { return !busy[m.key]; }); } return free.length ? free[Math.floor(Math.random() * free.length)] : null;
       }
-      while (total < rules.ahead && me.plan.length < 150 && n++ < 150) {
-        var s = null; for (var i = 0; i < shows.length && !s; i++) s = one(shows[(me.shown + i) % shows.length], c.order); if (!s) break;
-        var add1 = [{ m: s, show: true }]; busy[s.key] = 1; me.shown++; me.plan.push(add1[0]);
+      function clip(name) { var m = one(name, "mixed"), full = rowsOf(name), last = bare(), best = null; if (m || full.length < 2) return m; me.items.map(function (x) { return x.key; }).concat(coming1().map(function (p) { return p.m.key; })).forEach(function (k, i) { last[k] = i; }); full.forEach(function (x) { if (last[x.key] !== undefined && (!best || last[x.key] < last[best.key])) best = x; }); return best; }
+      function next1(l, k) { for (var i = 0, m = null; i < l.length && !m; i++) m = one(from2 = l[(k + i) % l.length], c.order); return m; }
+      while (total < want && me.plan.length < 150 && n++ < 150) { // a movie's turn comes after so many shows. When one of the two has nothing left, the other goes on
+        var film = movies.length > 0 && (!shows.length || me.since >= c.films), s = film ? next1(movies, me.filmed) : next1(shows, me.shown - me.filmed); if (!s && (film ? shows : movies).length) { film = !film; s = film ? next1(movies, me.filmed) : next1(shows, me.shown - me.filmed); } if (!s) break;
+        busy[s.key] = 1; var add1 = [], b = lists.bumpOf(from2), bm = b ? clip(b) : null; if (bm) { busy[bm.key] = 1; add1.push({ m: bm, show: false, bump: true }); }
+        add1.push({ m: s, show: true }); me.shown++; if (film) { me.filmed++; me.since = 0; } else me.since++; add1.forEach(function (p) { me.plan.push(p); });
         if (ads.length && me.shown % c.every === 0) { var a = MANY[c.many], k = a[1] + Math.floor(Math.random() * (a[2] - a[1] + 1)); while (k--) { var ad = one(ads[Math.floor(Math.random() * ads.length)], "mixed"); if (ad) { busy[ad.key] = 1; var y = { m: ad, show: false }; me.plan.push(y); add1.push(y); } } }
         total += add1.reduce(function (t, p) { return t + secs1(p); }, 0);
       }
@@ -3672,18 +3752,25 @@ var LAMPLIGHT_SETTINGS = {
     function coming1() { return Object.keys(me.waiting).map(function (k) { return me.waiting[k]; }).concat(me.plan); } // what is on its way into Up Next, and then the running order
     function fit(m) { return !!m && !!m.key && !NEVER.test(m.type) && m.url.length <= 300 && (m.type !== "fi" || /^https:\/\/[^?#]+\.(mp4|m4v|webm|ogv|mov|mkv|flv|mp3|m4a|ogg|opus|flac|wav)([?#]|$)/i.test(m.id)); } // any web link counts as a file for CyTube, so a file has to look like one
     function played(key) { // only what was really shown moves the place in a list
-      if (!me) return; me.cfg.shows.concat(me.cfg.ads).forEach(function (n) { var all = lists.live(n), i = -1; all.filter(fit).some(function (m, k) { if (m.key === key) i = k; return i >= 0; }); if (i < 0) return; if (me.cfg.order === "order") own.pos[n] = i + 1; (own.used[n] = own.used[n] || {})[key] = 1; }); keepOwn();
+      if (!me) return; mains(me.cfg).concat(me.cfg.ads, bumpers(me.cfg)).forEach(function (n) { var all = lists.live(n), i = -1; all.filter(fit).some(function (m, k) { if (m.key === key) i = k; return i >= 0; }); if (i < 0) return; if (me.cfg.order === "order") own.pos[n] = i + 1; (own.used[n] = own.used[n] || {})[key] = 1; }); keepOwn();
     }
     function says(t) { if (note1 !== t) { note1 = t; paint(); } }
+    // Somebody may have changed something on another page. So the lists are read again before more of them goes into Up Next, if what is here is over a minute old: once, and it waits ten seconds at most. Without an answer it goes on with what it has
+    var look = { at: -1e9, on: false };
+    function looks() {
+      var now1 = performance.now(), l; if (now1 - look.at < (look.on ? 10000 : 60000)) return look.on; if (look.on || !lists.old()) return false;
+      l = look = { at: now1, on: true }; lists.pull().catch(function () {}).then(function () { l.on = false; tick(); }); return true;
+    }
     function tick() {
       if (!runs() || me.closing) return; if (!able1()) return says("You may not add videos right now, so the station waits.");
       if (me.until && Date.now() > me.until) { me.until = 0; return stop("It has run for as long as you asked."); } if (Date.now() - me.kept > 20000) keepOn();
       me.items = still1(me.items); settle1(); fill1(); var a = ahead(me.items), have = stocked(me.cfg), on = me.items.some(function (x) { return x.uid === up.cur; });
       if (!me.plan.length && !me.job && !have && !coming()) { if (!me.short) { me.short = true; keepOn(); share(true); send1("has no more videos for the station"); } if (!a.n && !on) { me.closing = true; send1("has played everything, so the station is off"); } return; }
       if (me.short && have) { me.short = false; spoke = -1e9; object(); share(true); }
-      if (me.job || Date.now() < me.wait) return share(); if (a.secs >= rules.ahead || me.items.length >= rules.most) { share(!me.full); me.full = true; return; }
+      if (me.job || Date.now() < me.wait) return share(); if (a.secs >= reach() || me.items.length >= rules.most) { share(!me.full); me.full = true; return; }
+      if (a.secs > 120 && looks()) return share(); // with less than two minutes left it doesn't wait
       if (!me.plan.length) { if (have) says("Everything in those lists is in Up Next already."); return share(); } share();
-      var mine = me, next = !a.n && lists.allowed(true) && !there()[me.plan[0].m.key], part = me.plan.splice(0, next ? 1 : 6); part.forEach(function (p) { me.waiting[p.m.key] = p; });
+      var mine = me, next = !a.n && lists.allowed(true) && !there()[me.plan[0].m.key], part = me.plan.splice(0, next ? 1 : some1(reach() - a.secs)); part.forEach(function (p) { me.waiting[p.m.key] = p; });
       var over = false, job = lists.add("the station", part.map(function (p) { return p.m; }), { temp: true, quiet: true, next: next, each: function (m, d) { landed1(mine, m, d, next); }, then: function (j) {
         over = true; if (me !== mine || mine.closing) return; mine.job = null; var back = []; part.forEach(function (p) { if (!mine.waiting[p.m.key]) return; if (j.why) back.push(p); delete mine.waiting[p.m.key]; }); mine.plan = back.concat(mine.plan);
         mine.fails = j.done || j.why ? 0 : mine.fails + 1; note1 = ""; if (j.why) { note1 = j.why + " The station tries again when something has played."; mine.wait = Date.now() + 60000; }
@@ -3701,6 +3788,9 @@ var LAMPLIGHT_SETTINGS = {
       if (!me || me.closing || Object.keys(me.moving).length) return; me.items = still1(me.items); var c = at(up.cur), x = me.items.filter(function (y) { if (y.i <= c && !(y.owed && up.missed(y.uid))) y.loose = false; return y.loose && !y.lost; })[0]; if (!x) return;
       var to = ahead(me.items.filter(function (y) { return !y.loose; })).last; if (!to) { if (!up.lasts()) return; to = up.cur; } if (!(to > 0) || at(to) === x.i - 1) { x.loose = false; return place1(); }
       if (!hasPermission("playlistmove")) return; me.moving[x.uid] = Date.now(); socket.emit("moveMedia", { from: x.uid, after: to });
+    }
+    function some1(left1) { // as many as it takes, six at most. A show whose length nobody knows yet goes in alone, or one hour could become six. A clip never without what it is for
+      var n = 0, p; while (n < 6 && left1 > 0 && (p = me.plan[n])) { left1 -= lists.secs(p.m) || (p.show ? 1e9 : 30); n++; } n = Math.max(1, n); if (me.plan[n - 1].bump && me.plan[n]) n++; return n;
     }
     function settle1() { // a move without an answer in 4 seconds: is the video still there? The list itself says so. CyTube gives it once a minute
       Object.keys(me.moving).forEach(function (u) { if (Date.now() - me.moving[u] < 4000) return; delete me.moving[u]; me.items.forEach(function (x) { if (x.uid === +u) x.lost = true; }); });
@@ -3720,11 +3810,11 @@ var LAMPLIGHT_SETTINGS = {
     function unpacked(t) { var m = typeof t === "string" && t.length <= 301 && /^[01]/.test(t) ? lists.item(t.slice(1)) : null; return fit(m) ? { m: m, show: t[0] === "1" } : null; } // anything but the address of a video is dropped here
     // names are long and CyTube's messages short, so the lists aren't named twice: those picked one by one are the first in their row (see chosen), and their number is enough
     function wished(c) { var w = c.wish; function first1(k) { return c[k].filter(function (n) { return n.length <= 200 && w[k].indexOf(n) >= 0; }).length; } return w && w.showsF.length + w.adsF.length ? [{ s: first1("shows"), a: first1("ads"), showsF: w.showsF, adsF: w.adsF }] : []; }
-    function unwish(x, shows, ads) { if (!x || typeof x !== "object") return wishOf(null, shows, ads); return { shows: shows.slice(0, +x.s || 0), ads: ads.slice(0, +x.a || 0), showsF: texts(x.showsF), adsF: texts(x.adsF) }; }
+    function unwish(x, shows, ads) { if (!x || typeof x !== "object") return wishOf(null, shows, ads); return { shows: shows.slice(0, +x.s || 0), ads: ads.slice(0, +x.a || 0), movies: [], showsF: texts(x.showsF), adsF: texts(x.adsF), moviesF: [] }; }
     function told1(maybe) { return me.items.filter(function (x) { return !!x.maybe === maybe; }).map(function (x) { return [x.uid, x.show ? 1 : 0]; }); } // guesses go apart, as d.g: versions that don't know of them mustn't take them for the station's
-    function news(full) { var room1 = 12000, d = { v: 1, i: PAGE, t: air.since, u: me.until, w: what(me.cfg), x: me.short ? 1 : 0 }; if (full) { d.c = [me.cfg.shows, me.cfg.ads, me.cfg.every, me.cfg.many, me.cfg.order].concat(wished(me.cfg)); /* the sixth, only with folders, is new: older versions read the first five */ d.n = me.shown; d.q = told1(false); d.g = told1(true); d.p = []; coming1().some(function (p) { room1 -= p.m.url.length + 4; if (room1 > 0) d.p.push(packed(p)); return room1 <= 0; }); } return d; }
+    function news(full) { var room1 = 12000, d = { v: 1, i: PAGE, t: air.since, u: me.until, w: what(me.cfg), x: me.short ? 1 : 0 }; if (full) { d.m = { l: me.cfg.movies, n: me.cfg.movies.filter(function (n) { return n.length <= 200 && me.cfg.wish && me.cfg.wish.movies.indexOf(n) >= 0; }).length, F: me.cfg.wish ? me.cfg.wish.moviesF : [], e: me.cfg.films, h: me.cfg.hold, d: me.filmed, s: me.since, o: me.cfg.shows.length ? 0 : 1 }; d.c = [me.cfg.shows.length ? me.cfg.shows : me.cfg.movies, me.cfg.ads, me.cfg.every, me.cfg.many, me.cfg.order].concat(wished(me.cfg)); /* the sixth, only with folders, is new: older versions read the first five */ d.n = me.shown; d.q = told1(false); d.g = told1(true); d.p = []; coming1().some(function (p) { room1 -= p.m.url.length + 4; if (room1 > 0) d.p.push(packed(p)); return room1 <= 0; }); } return d; }
     function share(now1) { // often enough to be of use, seldom enough not to be a load
-      if (!runs() || !now1 && performance.now() - me.sharedAt < rules.share) return; var sig = me.cfg.shows.concat("", me.cfg.ads).join() + coming1().map(packed).join() + (me.full ? "" : me.items.length) + me.short; if (sig === me.sig) return; me.sig = sig; me.sharedAt = performance.now(); keepOn();
+      if (!runs() || !now1 && performance.now() - me.sharedAt < rules.share) return; var sig = me.cfg.shows.concat("", me.cfg.ads, "", me.cfg.movies).join() + coming1().map(packed).join() + (me.full ? "" : me.items.length) + me.short; if (sig === me.sig) return; me.sig = sig; me.sharedAt = performance.now(); keepOn();
       if (air) runners().forEach(function (n) { if (!same(n, CLIENT.name) && ranked(n)) mail(n, news(true)); });
     }
     function knocked(name) { // somebody has just come in, or come back
@@ -3733,7 +3823,7 @@ var LAMPLIGHT_SETTINGS = {
     }
     var bits = {};
     function part1(from1, text) { // only from somebody who may run the station: the one who does, at any time; anybody else only while I'm asking, and never over the word of the one who does
-      var m = /^lamplight:(t\w+):(\d+)\/(\d+):([A-Za-z0-9+/=]+)$/.exec(text), k, p, d, i, sure1 = !!air && !air.old && !air.gone && same(air.by, from1); if (!m || !ranked(from1) || !ON || me || +m[3] > 80 || +m[2] < 1 || +m[2] > +m[3] || !sure1 && (!catching || lives() && !air.old)) return;
+      var m = /^(t\w+):(\d+)\/(\d+):([A-Za-z0-9+/=]+)$/.exec(unlabel(text)), k, p, d, i, sure1 = !!air && !air.old && !air.gone && same(air.by, from1); if (!m || !ranked(from1) || !ON || me || +m[3] > 80 || +m[2] < 1 || +m[2] > +m[3] || !sure1 && (!catching || lives() && !air.old)) return;
       if (catching) catching.heard = performance.now(); k = low(from1); p = bits[k]; if (!p || p.tag !== m[1]) p = bits[k] = { tag: m[1], got: [] }; p.got[m[2] - 1] = m[4]; for (i = 0; i < +m[3]; i++) if (!p.got[i]) return; delete bits[k];
       try { d = JSON.parse(decodeURIComponent(escape(atob(p.got.join(""))))); } catch (e) { return; } if (!d || typeof d !== "object" || d.v !== 1) return;
       if (d.off === 1) { if (sure1) return; known[k] = 1; halted = { by: typeof d.b === "string" ? d.b.slice(0, 20) : from1, out: false, at: Date.now() }; air = shared = null; return paint(); }
@@ -3742,7 +3832,8 @@ var LAMPLIGHT_SETTINGS = {
       air = { by: from1, page: d.i, what: cut(d.w.replace(/\s+/g, " "), 300), since: num(d.t), born: num(d.t), until: num(d.u), short: d.x === 1, gone: 0, old: false, fed: Date.now() }; claimed = 0; halted = null; ended = false;
       function heard1(a, maybe) { return !Array.isArray(a) ? [] : a.slice(0, 300).filter(function (x) { return Array.isArray(x) && byUid[x[0]]; }).map(function (x) { return { uid: x[0], key: byUid[x[0]].key, show: !!x[1], maybe: maybe }; }); }
       if (Array.isArray(d.p) && Array.isArray(d.q) && Array.isArray(d.c) && able1()) { var byUid = {}, old1 = shared && shared.cfg.was; up.line.forEach(function (q) { byUid[q.uid] = q; });
-        shared = { cfg: { wish: unwish(d.c[5], texts(d.c[0]), texts(d.c[1])), was: bare(), shows: texts(d.c[0]), ads: texts(d.c[1]), every: has(MANY, d.c[2]) ? d.c[2] : 1, many: has(MANY, d.c[3]) ? d.c[3] : 2, order: d.c[4] === "order" ? "order" : "mixed" }, shown: num(d.n), plan: d.p.slice(0, 200).map(unpacked).filter(Boolean),
+        var M1 = d.m && typeof d.m === "object" ? d.m : {}, S1 = M1.o === 1 ? [] : texts(d.c[0]), W1 = unwish(d.c[5], S1, texts(d.c[1])); W1.movies = texts(M1.l).slice(0, num(M1.n)); W1.moviesF = texts(M1.F);
+        shared = { filmed: num(M1.d), since: num(M1.s), cfg: { wish: W1, was: bare(), shows: S1, ads: texts(d.c[1]), movies: texts(M1.l), films: FILMS.indexOf(M1.e) >= 0 ? M1.e : 3, hold: HOLD.indexOf(M1.h) >= 0 ? M1.h : 1, every: has(MANY, d.c[2]) ? d.c[2] : 1, many: has(MANY, d.c[3]) ? d.c[3] : 2, order: d.c[4] === "order" ? "order" : "mixed" }, shown: num(d.n), plan: d.p.slice(0, 200).map(unpacked).filter(Boolean),
           items: heard1(d.q, false).concat(heard1(d.g, true)) }; held1(shared.cfg, old1); }
       paint();
     }
@@ -3773,12 +3864,12 @@ var LAMPLIGHT_SETTINGS = {
     }
     function reconnected() { if (!down) cutOff(); down = false; rejoin = true; air = shared = halted = null; bits = {}; told = {}; wake(); paint(); }
     function kicked(d) { // CyTube lets each account in once: the page that comes last stays. This one is out, and goes on with nothing by itself
-      var twice = /duplicate login/i.test(d && d.reason || ""), was = !!me || !!rest; dead = true; claiming = ""; if (me && twice) keepOn(); lose("", twice); rest = null; try { sessionStorage.removeItem("lamplight_" + KEY + "_tab"); } catch (e) { /* fine */ } if (was && !twice) forget();
+      var twice = /duplicate login/i.test(d && d.reason || ""), was = !!me || !!rest; dead = true; claiming = ""; if (me && twice) keepOn(); lose("", twice); rest = null; tabStore(KEY + "_tab", null); if (was && !twice) forget();
       if (was) note1 = twice ? "Your account came into the room on another page, so this page has stopped feeding the station." : "This page was put out of the room, so it has stopped feeding the station."; paint();
     }
     function record() { // the station this browser was before the page was loaded again
       var r = load(KEY + "_on", null); function obj(x) { return !!x && typeof x === "object"; }
-      if (!obj(r) || !same(r.by, CLIENT.name) || !obj(r.cfg) || !Array.isArray(r.items) || !Array.isArray(r.plan) || !(r.at > 0)) return null; r.items = r.items.filter(obj); var was = {}; if (obj(r.cfg.was)) Object.keys(r.cfg.was).forEach(function (k) { var x = r.cfg.was[k]; if (obj(x) && typeof x.name === "string") was[k] = { name: x.name, lists: texts(x.lists) }; }); r.cfg = { wish: wishOf(r.cfg.wish, texts(r.cfg.shows), texts(r.cfg.ads)), was: was, shows: texts(r.cfg.shows), ads: texts(r.cfg.ads), every: has(MANY, r.cfg.every) ? r.cfg.every : 1, many: has(MANY, r.cfg.many) ? r.cfg.many : 2, order: r.cfg.order === "order" ? "order" : "mixed" }; r.quit = r.quit === true; return r;
+      if (!obj(r) || !same(r.by, CLIENT.name) || !obj(r.cfg) || !Array.isArray(r.items) || !Array.isArray(r.plan) || !(r.at > 0)) return null; r.items = r.items.filter(obj); var was = {}; if (obj(r.cfg.was)) Object.keys(r.cfg.was).forEach(function (k) { var x = r.cfg.was[k]; if (obj(x) && typeof x.name === "string") was[k] = { name: x.name, lists: texts(x.lists) }; }); r.cfg = { wish: wishOf(r.cfg.wish, texts(r.cfg.shows), texts(r.cfg.ads), texts(r.cfg.movies)), was: was, shows: texts(r.cfg.shows), ads: texts(r.cfg.ads), movies: texts(r.cfg.movies), films: FILMS.indexOf(r.cfg.films) >= 0 ? r.cfg.films : 3, hold: HOLD.indexOf(r.cfg.hold) >= 0 ? r.cfg.hold : 1, every: has(MANY, r.cfg.every) ? r.cfg.every : 1, many: has(MANY, r.cfg.many) ? r.cfg.many : 2, order: r.cfg.order === "order" ? "order" : "mixed" }; r.quit = r.quit === true; return r;
     }
     function found(list) { // the same video under another number: if none has its old one any more, the room was started again and has numbered them anew. Otherwise somebody may have put it in themselves
       function has1(x) { var i = at(x.uid); return i >= 0 && up.line[i].key === x.key; } var anew = !list.some(has1), top = Math.max.apply(null, list.map(function (x) { return +x.uid || 0; }).concat(0)); // from the start, so not above the old ones
@@ -3787,7 +3878,7 @@ var LAMPLIGHT_SETTINGS = {
     function settled() {
       if (air && air.old && here(air.by) && !same(air.by, CLIENT.name) && canAsk() && !catching.asked) { catching.asked = true; catching.at = performance.now() - Math.max(0, rules.ask - 2500); return knock(); } // once more, to be sure
       var flag = !!rest, r = rest, k = named() && (!r || r.quit) ? record() : null; if (!r || k && k.page !== r.page && k.at > r.at) r = k; // stopped here, but another tab has started a new one since
-      if (!flag) try { flag = sessionStorage.getItem("lamplight_" + KEY + "_tab") === "1"; } catch (e) { /* fine */ }
+      if (!flag) flag = tabLoad(KEY + "_tab") === "1";
       catching = rest = null; rejoin = false; if (r && !me && !dead && able1()) goOn(r, flag);
       if (!me && air && air.old && (same(air.by, CLIENT.name) || here(air.by) && canAsk())) air.gone = Date.now(); // chat says it runs, but its page doesn't
       paint();
@@ -3802,7 +3893,7 @@ var LAMPLIGHT_SETTINGS = {
       if (Date.now() - r.at > rules.gap) { forget(); air = shared = null; ended = true; return; }
       if (late.length && !still1(found(late)).length) return end1("Its videos were taken out of Up Next while this page was away, so the station stopped.", true);
       if (!items.length && !flag) return;
-      me = mine = fresh(r.cfg); me.back = true; me.items = items; me.until = +r.until || 0; me.shown = +r.shown || 0; note1 = "";
+      me = mine = fresh(r.cfg); me.back = true; me.items = items; me.until = +r.until || 0; me.shown = +r.shown || 0; me.filmed = +r.filmed || 0; me.since = +r.since || 0; note1 = "";
       r.plan.map(unpacked).forEach(function (p) { if (!p || items.some(function (x) { return x.key === p.m.key; })) return; if (!here1[p.m.key]) return me.plan.push(p); var q = up.line.filter(function (l) { return l.key === p.m.key && l.temp && same(l.by, CLIENT.name); })[0]; if (q) me.items.push({ uid: q.uid, key: q.key, show: p.show, maybe: true }); }); // one of those had just been added when the line dropped, or the person put it in themselves
       send1("carries on with the station: " + what(me.cfg)); if (lists.is().connected) lists.pull().catch(function () {}).then(function () { if (me === mine) tick(); });
     }
@@ -3814,23 +3905,24 @@ var LAMPLIGHT_SETTINGS = {
     // the table: every folder and list once, with a box for each part it can play. A folder opens, so that single lists can be taken out of it
     var opened = bare();
     function off1(a, x) { var i = a.indexOf(x); if (i >= 0) a.splice(i, 1); }
-    function plays(k, n) { if (own[k].indexOf(n) >= 0) return true; var f = lists.folderOf(n); return !!f && own[k + "F"].indexOf(f.id) >= 0 && own[OTHER[k]].indexOf(n) < 0; }
+    function plays(k, n) { if (own[k].indexOf(n) >= 0) return true; var f = lists.folderOf(n); return !!f && own[k + "F"].indexOf(f.id) >= 0 && !lists.bumped(n) && !others(k).some(function (o) { return own[o].indexOf(n) >= 0; }); }
+    function shows1(f) { var l = f.lists.filter(function (n) { return !lists.bumped(n); }); return l.length ? l : f.lists; } // what counts as the whole group: not the list it plays before each video
     function pressFolder(k, f) { // all of it, or none if it was all of it
-      var all = f.lists.every(function (n) { return plays(k, n); }); off1(own[k + "F"], f.id); f.lists.forEach(function (n) { off1(own[k], n); }); if (all) return; off1(own[OTHER[k] + "F"], f.id); f.lists.forEach(function (n) { off1(own[OTHER[k]], n); }); own[k + "F"].push(f.id);
+      var l = shows1(f), all = l.every(function (n) { return plays(k, n); }); off1(own[k + "F"], f.id); l.forEach(function (n) { off1(own[k], n); }); if (all) return; others(k).forEach(function (o) { off1(own[o + "F"], f.id); l.forEach(function (n) { off1(own[o], n); }); }); own[k + "F"].push(f.id);
     }
     function pressList(k, n) {
-      var f = lists.folderOf(n), o = OTHER[k], whole = !!f && own[k + "F"].indexOf(f.id) >= 0; if (!plays(k, n)) { off1(own[o], n); if (!plays(k, n)) own[k].push(n); if (f && !whole && f.lists.every(function (x) { return plays(k, x); })) { own[k] = own[k].filter(function (x) { return f.lists.indexOf(x) < 0; }); own[k + "F"].push(f.id); off1(own[o + "F"], f.id); } return; } // ticked one by one until none is left out: that is the whole folder, and it looks like it
-      if (own[k].indexOf(n) >= 0) off1(own[k], n); if (whole) { off1(own[k + "F"], f.id); f.lists.forEach(function (x) { if (x !== n && own[k].indexOf(x) < 0 && own[o].indexOf(x) < 0) own[k].push(x); }); } // the folder is no longer taken whole: its others stay, one by one
+      var f = lists.folderOf(n), o = others(k), l = f ? shows1(f) : [], whole = !!f && own[k + "F"].indexOf(f.id) >= 0; if (!plays(k, n)) { o.forEach(function (x) { off1(own[x], n); }); if (!plays(k, n)) own[k].push(n); if (f && !whole && l.every(function (x) { return plays(k, x); })) { own[k] = own[k].filter(function (x) { return l.indexOf(x) < 0; }); own[k + "F"].push(f.id); o.forEach(function (x) { off1(own[x + "F"], f.id); }); } return; } // ticked one by one until none is left out: that is the whole folder, and it looks like it
+      if (own[k].indexOf(n) >= 0) off1(own[k], n); if (whole) { off1(own[k + "F"], f.id); l.forEach(function (x) { if (x !== n && own[k].indexOf(x) < 0 && !o.some(function (y) { return own[y].indexOf(x) >= 0; })) own[k].push(x); }); } // the folder is no longer taken whole: its others stay, one by one
     }
     function table() {
-      var g = K.add(el("div", "ll-group"), K.add(el("div", "ll-pickhead"), el("h3", "", "What plays"), el("span", "", "As shows"), el("span", "", "As ads")));
+      var g = K.add(el("div", "ll-group"), K.add(el("div", "ll-pickhead"), el("h3", "", "What plays as"), el("span", "", "Shows"), el("span", "", "Movies"), el("span", "", "Ads"))), AS = { shows: "As shows", movies: "As movies", ads: "As ads" };
       function box1(name, k, n, of, press) { // n of its lists play as that
-        var b = button("ll-pickbox", "", function () { press(k); keepOwn(); paint(); }, (k === "shows" ? "As shows" : "As ads") + ": " + name); b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", n && n === of ? "true" : n ? "mixed" : "false"); b.append(el("i", "ll-box")); if (n && n < of) b.append(el("small", "", n + " of " + of)); return b;
+        var b = button("ll-pickbox", "", function () { press(k); keepOwn(); paint(); }, AS[k] + ": " + name); b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", n && n === of ? "true" : n ? "mixed" : "false"); b.append(el("i", "ll-box")); if (n && n < of) b.append(el("small", "", n + " of " + of)); return b;
       }
-      function line1(n, cls) { return K.add(el("div", "ll-pickrow" + cls), el("span", "ll-pickname", n), box1(n, "shows", plays("shows", n) ? 1 : 0, 1, function () { pressList("shows", n); }), box1(n, "ads", plays("ads", n) ? 1 : 0, 1, function () { pressList("ads", n); })); }
+      function line1(n, cls) { var r = K.add(el("div", "ll-pickrow" + cls), el("span", "ll-pickname", n)); PARTS.forEach(function (k) { r.append(box1(n, k, plays(k, n) ? 1 : 0, 1, function () { pressList(k, n); })); }); return r; }
       lists.folders().forEach(function (f) {
         if (!f.lists.length) return; var is = !!opened[f.id], b = K.add(button("ll-pickname", "", function () { opened[f.id] = !is; paint(); }), K.ic("fwd"), K.add(el("div"), el("span", "", f.name), el("small", "", count(f.lists.length, "list")))); b.setAttribute("aria-expanded", is);
-        function part(k) { return box1(f.name, k, f.lists.filter(function (n) { return plays(k, n); }).length, f.lists.length, function () { pressFolder(k, f); }); } g.append(K.add(el("div", "ll-pickrow"), b, part("shows"), part("ads"))); if (is) f.lists.forEach(function (n) { g.append(line1(n, " ll-picksub")); });
+        function part(k) { var l = shows1(f); return box1(f.name, k, l.filter(function (n) { return plays(k, n); }).length, l.length, function () { pressFolder(k, f); }); } g.append(K.add.apply(null, [el("div", "ll-pickrow"), b].concat(PARTS.map(part)))); if (is) f.lists.forEach(function (n) { g.append(line1(n, " ll-picksub")); });
       });
       lists.names().forEach(function (n) { if (!lists.folderOf(n)) g.append(line1(n, "")); }); return g;
     }
@@ -3848,8 +3940,9 @@ var LAMPLIGHT_SETTINGS = {
       if (on && air.until) b.append(el("p", "", "It stops by itself at " + new Date(air.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + ".")); if (note1) b.append(el("p", "ll-bad", note1)); if (go) b.append(go);
       if (!on && can1 && l.ready && !me && !rest) {
         own.shows = own.shows || []; own.ads = own.ads || []; var e1 = choose("every"), m1 = choose("many"), o1 = choose("order"), h1 = choose("hours"); box.append(table());
-        if (chosen(own, "ads").length) K.add(box, chips("An ad break after every", [[1, "Show"], [2, "2 shows"], [3, "3 shows"]], e1[0], e1[1]), chips("Ads in a break", [1, 2, 3].map(function (x) { return [x, MANY[x][0]]; }), m1[0], m1[1]));
-        b = button("ll-up1", more ? "Fewer choices" : "More choices", function () { more = !more; paint(); }); b.setAttribute("aria-expanded", more); box.append(b); if (more) K.add(box, chips("Order of the shows", [["mixed", "Shuffled"], ["order", "In order"]], o1[0], o1[1]), chips("It stops by itself", [[0, "Never"], [3, "After 3 hours"], [6, "After 6 hours"]], h1[0], h1[1]));
+        var s1 = chosen(own, "shows").length, v1 = chosen(own, "movies").length, f1 = choose("films"), k1 = choose("hold"), W = s1 || !v1 ? ["Show", " shows"] : ["Movie", " movies"]; if (s1 && v1) box.append(chips("A movie after every", FILMS.map(function (x) { return [x, x === 1 ? "Show" : x + " shows"]; }), f1[0], f1[1]));
+        if (chosen(own, "ads").length) K.add(box, chips("An ad break after every", [1, 2, 3].map(function (x) { return [x, x === 1 ? W[0] : x + W[1]]; }), e1[0], e1[1]), chips("Ads in a break", [1, 2, 3].map(function (x) { return [x, MANY[x][0]]; }), m1[0], m1[1]));
+        b = button("ll-up1", more ? "Fewer choices" : "More choices", function () { more = !more; paint(); }); b.setAttribute("aria-expanded", more); box.append(b); if (more) K.add(box, chips("How far ahead it queues", [[1, "1 hour"], [3, "3 hours"]], k1[0], k1[1]), chips(W[0] === "Show" ? "Order of the shows" : "Order of the movies", [["mixed", "Shuffled"], ["order", "In order"]], o1[0], o1[1]), chips("It stops by itself", [[0, "Never"], [3, "After 3 hours"], [6, "After 6 hours"]], h1[0], h1[1]));
       }
       if (held >= 0 && (held = box.querySelectorAll("button")[held])) held.focus({ preventScroll: true }); box.scrollTop = y; K.tabs.station.classList.toggle("ll-dot", on); K.heading(); quiet();
     }
@@ -3900,9 +3993,9 @@ var LAMPLIGHT_SETTINGS = {
   var pm = Callbacks.pm;
   Callbacks.pm = function (d) {
     var text = plain(d.msg);
-    if (text.indexOf(SECRET) !== 0) return pm(d);
+    if (unlabel(text) === null) return pm(d);
     if (d.time) { telling(d.time); newest = Math.max(newest, d.time); }
-    if (same(d.username, CLIENT.name)) receipt(text); else if (/^lamplight:t/.test(text)) station.part(d.username, text); else answerPart(d.username, text);
+    if (same(d.username, CLIENT.name)) receipt(text); else if (/^t/.test(unlabel(text))) station.part(d.username, text); else answerPart(d.username, text);
   };
   after("setUserMeta", function (d) { flipped(d.name, d.meta && d.meta.afk); });
   after("addUser", function (d) { away[low(d.name)] = { at: 0, was: !!(d.meta && d.meta.afk) }; });
@@ -4034,7 +4127,7 @@ var LAMPLIGHT_SETTINGS = {
   setTimeout(function () { body.classList.add("ll-ready"); }, 400);
   if (named()) setTimeout(function () { ask(); }, 300);
 
-  window.LAMPLIGHT = {
+  window.ROOM_THEME = window[ROOM_THEME_NAMES.old.page] = {
     wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, accent: accent, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now(), accent: accent.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
