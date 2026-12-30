@@ -6,9 +6,9 @@ var ROOM_THEME_SETTINGS = {
   // Who may do what. Use "everyone", "members" (people with an account) or "moderators".
   WHO_CAN_SPIN: "everyone",             // spin the wheel
   WHO_CAN_EDIT_THE_WHEEL: "everyone",   // add and remove picks
-  WHO_CAN_SWITCH_MODES: "everyone",     // turn anime night on or off for the whole room
-  WHO_CAN_SWITCH_OVERLAYS: "everyone",  // put a picture over the video for the whole room
-  WHO_CAN_SWITCH_BACKGROUND: "moderators", // change the room's Background from the Look menu. Everybody else doesn't see that part of the menu
+  WHO_CAN_SWITCH_MODES: "moderators",   // turn anime night on or off for the whole room. Whoever may not switch something doesn't see it in the Look menu
+  WHO_CAN_SWITCH_OVERLAYS: "moderators", // put a picture over the video, and choose the look of the wheel, for the whole room
+  WHO_CAN_SWITCH_BACKGROUND: "moderators", // change the room's colours (Background and Accent)
   WHO_CAN_RUN_THE_STATION: "moderators", // start and stop the Station (see STATION). Everybody else sees only what is on
 
   // The wheel
@@ -17,7 +17,7 @@ var ROOM_THEME_SETTINGS = {
   CLOSES_AFTER_SECONDS: 14,             // ...and closes by itself this long after the winner (0 = stays open)
   SOUND_ON: true,                       // whether people start with the sound on. Everyone can turn it off or change how loud it is for themselves
   SOUND_VOLUME: "normal",               // how loud people start with: "quiet", "normal" or "loud"
-  WHEEL_LOOK: "dial",                   // the look people start with: "dial" (Quiet dial) or "close" (Close-up). Each person can switch their own
+  WHEEL_LOOK: "dial",                   // the look of the wheel until somebody switches it for the room: "dial" (Quiet dial) or "close" (Close-up)
 
   // The room remembers its mode and Background in the channel's message (MOTD), as an invisible tag, whenever somebody allowed
   // to edit that message is in the room. Set to false and the script never touches your message.
@@ -51,8 +51,8 @@ var ROOM_THEME_SETTINGS = {
       overlay: null,                    // null = leave the overlay alone, "show" or "move" = also turn on that one (see OVERLAYS), "" = turn it off
       pictures: {
         backdrop: "",                   // behind the video and panels; shows in the space around the video. 1920 x 1080 or larger
-        banner: "",                     // across the top of the playlist. About 800 x 300, it fades out downwards
-        corner: "",                     // bottom right of the playlist, behind the titles. A see-through PNG looks best, about 600 x 480
+        banner: "",                     // no longer shown since the column became one plain surface. Kept, so that a channel that has one set needs no change
+        corner: "",                     // beside the words when nothing is queued. A see-through PNG looks best, about 600 x 480
         wheel: ""                       // behind the wheel. 1920 x 1080, quiet in the middle
       }
     }
@@ -64,8 +64,8 @@ var ROOM_THEME_SETTINGS = {
     show: { name: "MST3K", about: "As on the show", picture: "mst-a.png" },
     // "moving" is the folder with this one's pieces, "walk" the one with the walks. The still picture shows until they are here, and for people whose computer is set to less movement
     move: { name: "MST3K Moving", about: "They walk in, move a little, and walk out", picture: "mst-m.png", moving: "seated/", walk: "walk/" },
-    // the same two in the middle: the Look menu shows these four as Off, Still or Moving with one switch, and anything you add below them as a switch of its own. "middle" is how far the pieces stand from their places at the right, in pixels of the picture; "seats" the row that goes with them, "wide" the longer row for MOVING_MIDDLE: "slide"
-    showmid: { name: "MST3K Centred", about: "In the middle of the row", picture: "mst-a-mid.png" },
+    // the same two in the middle: the Look menu shows these four as Off, Still or Moving with one switch, and anything you add below them as a switch of its own. "middle" is how far the pieces stand from their places at the right, in pixels of the picture; "seats" the row that goes with them, "wide" the longer row, for the glide from one place to the other and for MOVING_MIDDLE: "slide"
+    showmid: { name: "MST3K Centred", about: "In the middle of the row", picture: "mst-a-mid.png", middle: 768 },
     movemid: { name: "MST3K Moving Centred", about: "They walk in to the middle, move a little, and walk out", picture: "mst-m-mid.png", moving: "seated/", walk: "walk/", middle: 768, seats: "seats-mid.png", wide: "seats-wide.png" }
   },
   PICTURES_FROM: "",                    // the folder with those files, as an https address. Empty = the folder theme.js itself came from.
@@ -257,6 +257,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if ((m = /^turned on (.+)$/.exec(t))) return byName(S.MODES, m[1], "mode");
       if ((m = /^set the background to (.+)$/.exec(t))) return ground.key(m[1]) ? { kind: "ground", key: ground.key(m[1]) } : null;
       if ((m = /^set the accent to (.+)$/.exec(t))) return accent.key(m[1]) ? { kind: "accent", key: accent.key(m[1]) } : null;
+      if ((m = /^set the wheel to (.+)$/.exec(t))) return wface.key(m[1]) ? { kind: "face", key: wface.key(m[1]) } : null; // a page with an earlier version shows this as an ordinary line, and keeps its own look
       if (t === "switched back to the everyday look") return { kind: "mode", key: "" };
       if ((m = /^put (.+) over the video$/.exec(t))) return byName(S.OVERLAYS, m[1], "over");
       if (t === "took the picture off the video") return { kind: "over", key: "" };
@@ -288,7 +289,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     for (var k in set) if (same(set[k].name, name)) return { kind: kind, key: k };
     return kind === "over" && has(S.OVERLAYS, overKey(name)) ? { kind: kind, key: overKey(name) } : null;
   }
-  var RULE = { add: "WHO_CAN_EDIT_THE_WHEEL", take: "WHO_CAN_EDIT_THE_WHEEL", clear: "WHO_CAN_EDIT_THE_WHEEL", spin: "WHO_CAN_SPIN", won: "WHO_CAN_SPIN", mode: "WHO_CAN_SWITCH_MODES", ground: "WHO_CAN_SWITCH_BACKGROUND", accent: "WHO_CAN_SWITCH_BACKGROUND", over: "WHO_CAN_SWITCH_OVERLAYS", air: "WHO_CAN_RUN_THE_STATION" };
+  var RULE = { add: "WHO_CAN_EDIT_THE_WHEEL", take: "WHO_CAN_EDIT_THE_WHEEL", clear: "WHO_CAN_EDIT_THE_WHEEL", spin: "WHO_CAN_SPIN", won: "WHO_CAN_SPIN", mode: "WHO_CAN_SWITCH_MODES", ground: "WHO_CAN_SWITCH_BACKGROUND", accent: "WHO_CAN_SWITCH_BACKGROUND", over: "WHO_CAN_SWITCH_OVERLAYS", face: "WHO_CAN_SWITCH_OVERLAYS", air: "WHO_CAN_RUN_THE_STATION" };
 
   /* ===== the room's shared state ===== */
   var picks = [];            // [{ t: title, by: who added it }], the same on every screen
@@ -296,7 +297,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   var stamp = 0;             // server time of the last change applied here
   var log = [];              // changes and spins heard while catching up, to lay over an answer that was sent before them
   var pending = [];          // my own picks that chat hasn't echoed yet
-  var look = { mode: "", over: "", ground: "", accent: "" }; // ground and accent "" = what the settings say
+  var look = { mode: "", over: "", ground: "", accent: "", face: "" }; // face: the look of the wheel. ground, accent and face "" = what the settings say
   var spin = null, results = [], missedOne = false;
   // How far this screen can trust its own list:
   var inStep = false;        // somebody here confirmed it, or there was nobody to ask
@@ -601,7 +602,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     if (busy.some(function (j) { return !j.tv && same(j.to, to) && now - j.at < 3500; })) return; // already on its way
     dropJobs(to, false); // or it got stuck, so start afresh
     var names = [], sure = inStep && !unsure();
-    var data = JSON.stringify({ q: sure ? 1 : 0, w: names, l: picks.map(function (p) { var i = names.indexOf(p.by); if (i < 0) i = names.push(p.by) - 1; return [p.t, i]; }), t: stamp, e: watched(), h: newest, s: spin && !spin.unchecked ? spin.time : roomSpin, m: look.mode, o: look.over, g: lookAt.ground ? ground.wire(ground.now()) : "", c: lookAt.accent ? accent.now() : "", a: [lookAt.mode, lookAt.over, lookAt.ground, lookAt.accent], u: Object.keys(LOOKS).filter(hearsay), k: runners(), r: results });
+    var data = JSON.stringify({ q: sure ? 1 : 0, w: names, l: picks.map(function (p) { var i = names.indexOf(p.by); if (i < 0) i = names.push(p.by) - 1; return [p.t, i]; }), t: stamp, e: watched(), h: newest, s: spin && !spin.unchecked ? spin.time : roomSpin, m: look.mode, o: look.over, g: lookAt.ground ? ground.wire(ground.now()) : "", c: lookAt.accent ? accent.now() : "", f: lookAt.face ? wface.now() : "", a: [lookAt.mode, lookAt.over, lookAt.ground, lookAt.accent, lookAt.face], u: Object.keys(LOOKS).filter(hearsay), k: runners(), r: results });
     pack(to, data, sure ? "s" : "u", false);
   }
   function pack(to, data, first, tv) {
@@ -711,33 +712,39 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     (d.k || []).forEach(function (n) { known[low(n)] = 1; });
     if (!results.length) results = (d.r || []).map(clean).slice(0, 5);
     var then = (d.a || []).map(function (t) { return Math.min(+t || 0, newest); });
-    mergeLook({ mode: d.m, over: d.o, ground: d.g || (then[2] && !has(d, "c") ? ground.before() : ""), accent: d.c, at: { mode: then[0], over: then[1], ground: then[2], accent: then[3] }, hearsay: d.u || [] }, who); // without a "c" it comes from an older copy of this script
+    mergeLook({ mode: d.m, over: d.o, ground: d.g || (then[2] && !has(d, "c") ? ground.before() : ""), accent: d.c, face: d.f, at: { mode: then[0], over: then[1], ground: then[2], accent: then[3], face: then[4] }, hearsay: d.u || [], older: !has(d, "f") }, who); // without a "c" it comes from an older copy of this script
     keepCopy(); remember();
     pending = pending.filter(function (p) { return find(p) < 0; });
     wheel.changed();
   }
 
-  /* ===== mode, overlay, Background and accent ===== */
-  var LOOKS = { mode: 1, over: 1, ground: 1, accent: 1 };
-  function shade(kind) { return kind === "ground" ? ground : kind === "accent" ? accent : null; } // the two that are a colour: a name or a colour code
+  /* ===== mode, overlay, Background, accent and the look of the wheel ===== */
+  var LOOKS = { mode: 1, over: 1, ground: 1, accent: 1, face: 1 };
+  function shade(kind) { return kind === "ground" ? ground : kind === "accent" ? accent : kind === "face" ? wface : null; } // the two that are a colour: a name or a colour code. And the look of the wheel, which goes the same way
+  var wface = { // the look of the wheel, for the whole room: a key of FACES. What somebody chose for their own screen in an earlier version stays in "prefs", for that version
+    key: function (v) { var k = low(v == null ? "" : v).trim(); if (has(FACES, k)) return k; for (var n in FACES) if (same(FACES[n].name, k)) return n; return ""; },
+    usual: function () { return has(FACES, S.WHEEL_LOOK) ? S.WHEEL_LOOK : "dial"; }, now: function () { return look.face || wface.usual(); }, nameOf: function (k) { return FACES[k].name; }
+  };
   var exact = false; // while the chat already on screen is read: is this the very last line, the only one whose time is known?
-  var lookAt = { mode: 0, over: 0, ground: 0, accent: 0 }; // the server time of the switch each one came from: the latest switch wins everywhere
+  var lookAt = { mode: 0, over: 0, ground: 0, accent: 0, face: 0 }; // the server time of the switch each one came from: the latest switch wins everywhere
   var over = el("div");
   over.id = "ll-over"; over.hidden = true;
   /* Two kinds of news about the look. FIRM: a chat line from somebody who may switch it, the channel's message, or the list
      answer of somebody who may switch it. HEARSAY: a list answer from anybody else. A newcomer to a room of ordinary members
      has nothing better, so it is shown, but only on that screen: it is never saved in the channel's message, it is handed on
      only as hearsay, and the next firm news replaces it. */
-  var firm = { mode: { key: "", at: 0 }, over: { key: "", at: 0 }, ground: { key: "", at: 0 }, accent: { key: "", at: 0 } };
+  var firm = { mode: { key: "", at: 0 }, over: { key: "", at: 0 }, ground: { key: "", at: 0 }, accent: { key: "", at: 0 }, face: { key: "", at: 0 } };
   function hearsay(kind) { return look[kind] !== firm[kind].key || lookAt[kind] !== firm[kind].at; }
   // who: whose list answer it is; nobody = the channel's message
   function mergeLook(t, who) {
     t.over = overKey(t.over);
     Object.keys(LOOKS).forEach(function (kind) {
+      if (kind === "face" && typeof t.face !== "string") return; // from an earlier version, which doesn't know of it: that says nothing
       var c1 = shade(kind);
       var v = t[kind] || "", at = +t.at[kind] || 0, f = firm[kind], ok = !who || (t.hearsay || []).indexOf(kind) < 0 && rankOf(who) >= need(RULE[kind]);
       if (c1) { if (v && !(v = c1.key(v))) return; if (v === c1.usual()) v = ""; } // one from a newer copy of this script, that I don't know: leave it
       else if (v && !has(kind === "mode" ? S.MODES : S.OVERLAYS, v)) return;
+      if (!ok && t.older && !c1) return; // up to l5b everybody could switch Mode and MST3K: what such a page of a member says about them may be that member's own doing
       if (!ok) { if (v === look[kind] || at <= lookAt[kind]) return; }
       else if (!hearsay(kind)) { if (c1 && v === look[kind] && at > lookAt[kind]) { lookAt[kind] = at; firm[kind] = { key: v, at: at }; } if (v === look[kind] || !at || at < lookAt[kind]) return; }
       else if (at < f.at || !who && at === f.at && v === f.key) return; // the message saying again what it said before is no news
@@ -757,7 +764,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   var middle = load("middle", false) === true; // whether the three last sat in the middle: kept in this browser, so it is still known while they are off
   function setLook(kind, key, at, keepOverlay, loose) { // loose: only hearsay
     function settled() { lookAt[kind] = at; if (!loose) firm[kind] = { key: look[kind], at: at }; }
-    var c1 = shade(kind); if (c1) { look[kind] = key === c1.usual() ? "" : key; settled(); menus(); if (kind === "accent") wheel.repaint("colours"); return; }
+    var c1 = shade(kind); if (c1) { look[kind] = key === c1.usual() ? "" : key; settled(); if (kind === "face") wheel.face(wface.now()); menus(); if (kind === "accent") wheel.repaint("colours"); return; }
     if (kind === "over") {
       look.over = key = overKey(key); settled(); var four = /^(?:show|move)(mid)?$/.exec(key); if (four && middle !== !!four[1]) store("middle", middle = !!four[1]);
       var o = S.OVERLAYS[key];
@@ -886,10 +893,10 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       enter: { file: "in", end: 154, cut: 25, more: 5.24, pace: 178, x: 1843, y: 791, servo: [1822, 1800], servoAt: [1790, 975], crow: [1906, 1919], crowAt: [1925, 985], sway: 2 },
       leave: { file: "out", end: 193, cut: 144, more: 5.84, pace: 178, from: 92, x: 1822, y: 787, servo: [1844, 1862], servoAt: [1868, 975], crow: [1882, 1897], crowAt: [1920, 990], sway: 5 }
     };
-    var over1 = null, films = {}; // over1: the overlay the figures belong to, also while they are leaving. films: the files read so far
-    function way() { return !over1 || !over1.middle ? "" : S.MOVING_MIDDLE === "slide" && over1.wide ? "slide" : "walk"; }
+    var over1 = null, born = null, films = {}; // born: the one it was switched on with. They walk in as to that, wherever the row has gone since // over1: the overlay the figures belong to, also while they are leaving. films: the files read so far
+    function way(o) { o = o || over1; return !o || !o.middle ? "" : S.MOVING_MIDDLE === "slide" && o.wide ? "slide" : "walk"; }
     function plan(kind) { // from which frame, and the seconds before the film, in it and after it
-      var w = WALKS[kind], h = way(), inn = kind === "enter", more = h === "walk" ? w.more : h ? ALONG : 0, a = h === "walk" && inn ? w.cut : 0, z = h === "walk" && !inn ? w.cut : w.end;
+      var w = WALKS[kind], inn = kind === "enter", h = way(inn ? born : over1), more = h === "walk" ? w.more : h ? ALONG : 0, a = h === "walk" && inn ? w.cut : 0, z = h === "walk" && !inn ? w.cut : w.end;
       return { way: h, inn: inn, a: a, before: inn === (h === "walk") ? more : 0, film: (z - a) / PER, after: inn === (h === "walk") ? 0 : more };
     }
     function lasts(kind) { var p = plan(kind); return (p.before + p.film + p.after) * 1000; }
@@ -935,7 +942,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     var WIDE = 470, HIGH = 336, TOP = 746, LEFT = 1487;
     function pen(into, off) {
       var c = el("canvas", "ll-mv-pen"), g = c.getContext("2d"), z = 0, x0 = null; into.append(c);
-      return { box: c, fit: function (s) { if (!(s > 0)) s = 1; if (s === z) return; z = s; x0 = null; c.width = Math.ceil(WIDE * z); c.height = Math.ceil(HIGH * z); },
+      return { box: c, seat: function (other, o) { off = o; x0 = null; other.append(c); }, fit: function (s) { if (!(s > 0)) s = 1; if (s === z) return; z = s; x0 = null; c.width = Math.ceil(WIDE * z); c.height = Math.ceil(HIGH * z); },
         draw: function (lines, part, dx, bend) {
           dx += off; var x = Math.round((LEFT + dx) * z) / z, p = [0, 0], k, l, i; if (x !== x0) c.style.transform = xy(x0 = x, TOP) + " scale(" + 1 / z + ")";
           g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(z, 0, 0, z, (dx - x) * z, -TOP * z); g.beginPath();
@@ -945,7 +952,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     }
 
     /* on the page */
-    var host0 = el("div"), host = null, stage, all, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
+    var host0 = el("div"), host = null, stage, all, seats, parts = {}, runs = {}, size, timer, done = 0, due = 0, base = 0, key = "", run = 0;
     var fade = null, IN = 400, OUT = 200, FADE = 800; // the whole picture comes and goes softly, by CyTube's clock: from IN after it was switched on (time for the picture to get here; then LEAD is up and they walk in), or OUT after it was switched off
     var cast, act = null, film = {}, came = false, off = 0, went = "", late; // act: the walk under way. film: the ways in and out that are here so far. off: when it was switched off, while they are leaving
     function css(p) { return "translate(" + p[0] + "px," + p[1] + "px) rotate(" + p[2] + "deg) scale(" + p[3] + ",1)"; }
@@ -975,11 +982,50 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       clearTimeout(fade.timer); fade.base = clock() - performance.now(); fade.run.startTime = performance.now() - (clock() - fade.at);
       fade.timer = setTimeout(safe(function () { if (!fade) return; if (clock() < fade.at + FADE - 20) return pinFade(); var then = fade.then; if (then) then(); else unfade(); }), Math.max(0, fade.at + FADE - clock()));
     }
-    function halt() { if (!act) return; cancelAnimationFrame(act.frame); act.pen.box.remove(); cast.style.visibility = ""; row1(1); act = null; }
-    function row1(k) { if (over1 && over1.middle) all.style.transform = xy(-over1.middle * k, 0); } // how far the row has moved along: 0 = as at the right
+    function halt() { if (!act) return; cancelAnimationFrame(act.frame); act.pen.box.remove(); cast.style.visibility = ""; act = null; row1(1); }
+    function row1(k) { if (lane.wide) all.style.transform = xy(-lane.far * rowAt(clock()), 0); else if (over1 && over1.middle) all.style.transform = xy(-over1.middle * k, 0); } // how far the row has moved along: 0 = as at the right
+
+    /* "Centred" is switched while they are up: the row glides along, seats and figures together, and nobody walks in again. Every press is a push of its own, to one side or the other,
+       and pushes add up. So the last press wins, a press in the middle of a glide turns it round softly, and the place depends on nothing but the times of the presses: it is the same on every screen.
+       The message is the one it always was. A page with an earlier version shows what it always showed */
+    var AFTER = 400, lane = { rest: 0, pushes: [], far: 768, wide: false, frame: 0 }, flat = null, wide1 = null; // AFTER: until everybody has heard of it. rest: where the row was before the pushes, 0 or 1. wide: the long row is in. flat: the two still pictures side by side. wide1: the long row, ready to go in
+    function pair(a, b) { // the same thing at the right and in the middle. Answers the one in the middle
+      var x = S.OVERLAYS[a], y = S.OVERLAYS[b]; return a !== b && x && y && x.picture && y.picture && !!x.moving === !!y.moving && a.replace(/mid$/, "") === b.replace(/mid$/, "") && !x.middle !== !y.middle ? x.middle ? x : y : null;
+    }
+    function other(k) { var a = /mid$/.test(k) ? k.slice(0, -3) : k + "mid", o = has(S.OVERLAYS, a) && pair(k, a); return o ? { key: a, mid: o } : null; }
+    function rowAt(t) { return Math.max(0, Math.min(1, lane.pushes.reduce(function (x, p) { return x + p.by * glideBy((t - p.at) / 1000 / ALONG); }, lane.rest))); }
+    function rowEnd() { return lane.pushes.length ? lane.pushes[lane.pushes.length - 1].at + ALONG * 1000 : 0; } // when it has come to rest
+    function laid(o, wide) { cancelAnimationFrame(lane.frame); lane = { rest: o && o.middle ? 1 : 0, pushes: [], far: o && o.middle || 768, wide: !!wide, frame: 0 }; }
+    function slideTo(k, at) { // true: it is done with that. The key has not changed yet
+      var o = S.OVERLAYS[k], mid = pair(key, k), to = o.middle ? 1 : 0, now = clock(), last = rowEnd(), t0 = at ? Math.max(at + AFTER, lane.pushes.length ? lane.pushes[lane.pushes.length - 1].at + 1 : 0) : 0;
+      if (!mid || off || act && act.plan.way === "slide") return false;
+      var soon = at && !document.hidden && !calm.matches && now < t0 + ALONG * 1000; key = k; over1 = o;
+      if (o.moving && host ? !wide1 && !lane.wide : o.moving) { laid(o); born = o; picture(); start(); return true; } // nothing to glide with yet, or never: it is there at once. "on" stays, so who has sat down stays seated
+      if (!soon) lane.rest = to, lane.pushes = []; else { if (last && last < now) { lane.rest = 1 - to; lane.pushes = []; } lane.pushes.push({ by: to ? 1 : -1, at: t0 }); }
+      lane.far = mid.middle; if (o.moving) { if (soon || lane.wide) broad(); else { lane.wide = false; broad(); } } else if (soon) sideBySide(k); else { flatten(); picture(); }
+      if (soon) { cancelAnimationFrame(lane.frame); lane.frame = requestAnimationFrame(slid); } else if (o.moving) row1(1); menus(); return true;
+    }
+    function broad() { // the long row goes in, and all that moves along hangs on it
+      if (!lane.wide) { seats.remove(); seats = wide1; all.prepend(seats); lane.wide = true; } if (act) act.pen.seat(all, 0); row1(1);
+    }
+    var slid = safe(function () { // once a frame while the row is under way
+      lane.frame = 0; var now = clock(), over2 = now >= rowEnd(); if (host) row1(1); else if (flat) flat.place(); else if (!key || !lane.pushes.length) return;
+      if (!over2) { lane.frame = requestAnimationFrame(slid); return; } lane.rest = Math.round(rowAt(now)); lane.pushes = []; if (host) row1(1); else if (key && !off) { var f = flat; flat = null; picture(); if (f) setTimeout(function () { f.box.remove(); }, 120); }
+    });
+    function flatten() { if (flat) flat.box.remove(); flat = null; }
+    function sideBySide(k) { // Still: the picture for the right and the one for the middle show the same row, so one goes on where the other ends
+      if (flat) return; var a = other(k), right = S.OVERLAYS[a.mid === S.OVERLAYS[k] ? a.key : k], mine = run, box = el("div", "ll-mv"), st = el("div", "ll-mv-stage"), row = el("div", "ll-mv-walk"), LAP = 8, me = { box: box, place: function () { st.style.transform = "scale(" + (parseFloat(getComputedStyle(box).width) || 0) / 1920 + ")"; row.style.transform = xy(-lane.far * rowAt(clock()), 0); } };
+      var pics = [[right, 0], [a.mid, a.mid.middle]].map(function (x) { var i = new Image(); i.alt = ""; i.draggable = false; i.src = address(x[0].picture); i.style.cssText = "left:" + x[1] + "px;top:0;width:1920px;height:1080px" + (x[1] ? ";clip-path:inset(0 0 0 " + (1920 - x[1] - LAP) + "px)" : ""); row.append(i); return i; });
+      box.setAttribute("aria-hidden", "true"); st.append(row); box.append(st); Promise.all(pics.map(function (i) { return i.decode(); })).then(function () { if (mine !== run || flat || off || !lane.pushes.length) return; flat = me; over.append(box); me.place(); over.style.backgroundImage = "none"; }).catch(function () { /* then the picture just changes at the end */ });
+    }
+    function ready1() { // what a glide needs is fetched beforehand: a few kB. With reduced motion there is none
+      var a = key && other(key), mine = run, i; wide1 = null; if (!a || calm.matches) return; i = new Image(); i.alt = ""; i.draggable = false;
+      if (!a.mid.moving) { i.src = address(S.OVERLAYS[a.key].picture); return; } if (!a.mid.wide) return;
+      i.style.cssText = "left:0;top:" + PIECES.seats[1] + "px;width:" + (PIECES.seats[2] + a.mid.middle) + "px;height:" + PIECES.seats[3] + "px"; i.src = address(a.mid.moving + a.mid.wide); i.decode().then(function () { if (mine === run) wide1 = i; }).catch(function () { /* it changes at once, then */ });
+    }
     function walk(kind, at, then) { // from wherever it should be by now
-      halt(); clearTimeout(timer); var slide = way() === "slide";
-      act = { kind: kind, at: at, ms: lasts(kind), plan: plan(kind), film: film[kind], pen: pen(slide ? all : stage, slide || !over1.middle ? 0 : -over1.middle), then: then, drawn: 0, shown: null }; cast.style.visibility = "hidden"; fit(); pin(); paint(Math.max(0, clock() - at)); act.frame = requestAnimationFrame(tock);
+      halt(); clearTimeout(timer); var slide = plan(kind).way === "slide";
+      act = { kind: kind, at: at, ms: lasts(kind), plan: plan(kind), film: film[kind], pen: pen(slide || lane.pushes.length ? all : stage, slide || !over1.middle || lane.pushes.length ? 0 : -over1.middle), then: then, drawn: 0, shown: null }; cast.style.visibility = "hidden"; fit(); pin(); paint(Math.max(0, clock() - at)); act.frame = requestAnimationFrame(tock);
     }
     function pin() { // the walk's start, on this screen's own clock, and its end
       clearTimeout(timer); base = clock() - performance.now();
@@ -990,7 +1036,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     });
     function paint(ms) { // the three as they are so many ms into the walk
       var p = act.plan, f = act.film, w = WALKS[act.kind], u = ms / 1000 - p.before, i = 0, part, rig; act.shown = ms;
-      if (p.way === "slide") row1(p.inn ? glideBy((u - p.film) / ALONG) : 1 - glideBy(ms / 1000 / ALONG));
+      if (p.way === "slide" && lane.wide && !lane.pushes.length) all.style.transform = xy(-lane.far * (p.inn ? glideBy((u - p.film) / ALONG) : 1 - glideBy(ms / 1000 / ALONG)), 0);
       if (p.way === "walk" && (p.inn ? u < 0 : u > p.film)) { rig = carry(w, p.inn ? -u : u - p.film); act.pose = -1; act.part = 0; act.pen.draw(f.rig, 0, rig.by, rig.bend); act.drawn++; return; }
       u = p.a + Math.max(0, Math.min(p.film, u)) * PER; while (i < f.slots.length - 2 && f.slots[i + 1] <= u + 1e-6) i++;
       part = Math.min(1, (u - f.slots[i]) / (f.slots[i + 1] - f.slots[i])); if (act.pose === i && act.part === part) return;
@@ -1003,9 +1049,9 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       fetchWalk("leave", o).then(function (got) { if (mine === run) film.leave = got; }).catch(function () { /* no walk out on this screen */ });
     }
     function leave(at) { // true if they walk out by themselves
-      var here = clock(); if (!host || document.hidden || !S.MOVING_WALK || !film.leave || act || !at || here > at + SETTLE + lasts("leave") || on && at < comes()) return false;
+      var here = clock(), from = Math.max(at + SETTLE, rowEnd()); /* a row that is gliding comes to rest first */ if (!host || document.hidden || !S.MOVING_WALK || !film.leave || act || !at || here > from + lasts("leave") || on && at < comes()) return false;
       off = at; clearTimeout(timer); base = here - performance.now(); over.hidden = false; over.style.backgroundImage = "none";
-      var ms = Math.max(0, at + SETTLE - here); rest(ms); timer = setTimeout(safe(function () { rest(0); walk("leave", off + SETTLE, function () { if (!dim(off + SETTLE + lasts("leave"), false, gone)) gone(); }); }), ms); return true; // they are out of sight by then: only the seats are left to fade
+      var ms = Math.max(0, from - here); rest(ms); timer = setTimeout(safe(function () { rest(0); walk("leave", from, function () { if (!dim(from + lasts("leave"), false, gone)) gone(); }); }), ms); return true; // they are out of sight by then: only the seats are left to fade
     }
     function gone() { stop(); unfade(); picture(); }
     function begin() {
@@ -1027,11 +1073,11 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if (act) { act.pen.fit(z * (window.devicePixelRatio || 1)); if (act.shown !== null) { act.pose = null; paint(act.shown); } }
     }
     function stop() {
-      run++; clearTimeout(timer); clearTimeout(late); if (act) cancelAnimationFrame(act.frame); act = null; film = {}; came = false; off = due = 0; if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
+      run++; clearTimeout(timer); clearTimeout(late); flatten(); wide1 = null; laid(null); if (act) cancelAnimationFrame(act.frame); act = null; film = {}; came = false; off = due = 0; if (size) size.disconnect(); size = null; if (host) host.remove(); host = null; parts = {}; runs = {};
     }
     // The still picture is up already. It gives way once every piece is here, and stays if one can't be had
     function start() {
-      stop(); var o = S.OVERLAYS[key], mine = run; if (!able(o)) return; var slide = way() === "slide", row2 = slide ? o.wide : o.seats || "seats.png";
+      stop(); var o = S.OVERLAYS[key], mine = run; ready1(); if (!able(o)) return laid(o); var slide = way() === "slide", row2 = slide ? o.wide : o.seats || "seats.png";
       var pics = {}, names = Object.keys(PIECES), walks = null, left = comes() - clock();
       if (on && S.MOVING_WALK && o.walk && left > 300) { // they are about to walk in, or doing so: nobody sits there yet. Should their pictures not be here by the time they sit, they are seen seated
         over.style.backgroundImage = "url(" + JSON.stringify(address(o.moving + (way() === "slide" ? "seats.png" : o.seats || "seats.png"))) + ")"; late = setTimeout(safe(function () { if (!host) picture(); }), left);
@@ -1040,7 +1086,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       Promise.all([walks].concat(names.map(function (k) { var i = pics[k] = new Image(); i.alt = ""; i.draggable = false; i.src = address(o.moving + (k === "seats" ? row2 : k + ".png")); return i.decode(); }))).then(function () {
         if (mine !== run) return;
         clearTimeout(late);
-        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage); cast = el("div", "ll-mv-walk"); all = el("div", "ll-mv-walk"); row1(1);
+        delete stiff[key]; host = el("div", "ll-mv"); stage = el("div", "ll-mv-stage"); host.setAttribute("aria-hidden", "true"); host.append(stage); laid(o, slide); seats = pics.seats; cast = el("div", "ll-mv-walk"); all = el("div", "ll-mv-walk"); row1(1);
         names.forEach(function (k) {
           var p = PIECES[k], box = slide ? all : stage; pics[k].style.cssText = "left:" + p[0] + "px;top:" + p[1] + "px;width:" + (slide && k === "seats" ? p[2] + o.middle : p[2]) + "px;height:" + p[3] + "px";
           if (p.length > 4) { box = parts[k] = el("div", "ll-mv-joint"); box.style.transformOrigin = p[4] + "px " + p[5] + "px"; (parts[p[6]] || cast).append(box); shift(k, "", css(idle(k)), 0, 0); }
@@ -1060,23 +1106,23 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       show: function (k, at) { // at: when it was switched, by CyTube's clock, or 0 if that isn't known for certain
         if (at < 2 || at === joinedAt && !exact || clock() < at - 3000) at = 0;
         safe(function () {
-          var was = key, back = fade && !fade.up; key = k;
+          var was = key, back = fade && !fade.up; if (was && k && !back && slideTo(k, at)) return; key = k;
           if (was && !k) { if (leave(at)) { went = was; return; } went = ""; off = at; if (!dim(at && at + OUT, false, gone)) gone(); return; } // no walk: as they are, seats and all
           var bare1 = over.hidden; if (off) stop(); picture(); if (!was && k) { if (!(fade || bare1) || !dim(at && at + IN, true)) unfade(); } else if (back || !k) unfade();
-          over1 = S.OVERLAYS[k]; timetable(at); start();
+          over1 = born = S.OVERLAYS[k]; timetable(at); start();
         })();
       },
       leaving: function () { return off ? went : ""; }, fading: function () { return fade ? { up: fade.up, at: +fade.run.currentTime, ms: FADE, from: fade.at } : null; }, skip: function () { if (off) gone(); },
       // the page has learned more about CyTube's clock
       clock: safe(function () { if (fade && Math.abs(clock() - performance.now() - fade.base) > 20) pinFade(); if (fade && !fade.up) return; if (!host || document.hidden) return; if (act) { if (Math.abs(clock() - performance.now() - base) > 20) { if (act.kind === "leave" || clock() < comes()) pin(); else seated(); } return; } if (off) return; if (Math.abs(clock() - performance.now() - base) > 400) begin(); else if (due) wait(); }),
-      info: function () { return { up: !!host, walk: act && { kind: act.kind, at: act.shown, ms: act.ms, way: act.plan.way, pose: act.pose, part: act.part, drawn: act.drawn }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
+      info: function () { return { up: !!host, row: rowAt(clock()), gliding: !!lane.pushes.length, still: !!flat, walk: act && { kind: act.kind, at: act.shown, ms: act.ms, way: act.plan.way, pose: act.pose, part: act.part, drawn: act.drawn }, off: off, now: clock(), on: on, next: due, poses: Object.keys(parts).map(function (k) { return [k, getComputedStyle(parts[k]).transform]; }) }; },
       pose: pose, timetable: timetable, pieces: Object.keys(PIECES).slice(1),
       starts: function (r, a, b) { var w = rows[r], o = []; if (w) for (var n = Math.floor(a / w.gap); startOf(w, n) < b; n++) if (startOf(w, n) >= a) o.push([startOf(w, n), r ? "arm" : whose(n)]); return o; }
     };
   })();
 
   function switchLook(kind, key) {
-    var c1 = shade(kind); if (c1) { key = c1.key(key); if (key && (key !== c1.now() || hearsay(kind)) && may(RULE[kind])) say(ROOM + " set the " + (kind === "ground" ? "background" : kind) + " to " + c1.nameOf(kind === "ground" ? ground.wire(key) : key)); return; } // Near-black goes out as its colour, which older copies know as well
+    var c1 = shade(kind); if (c1) { key = c1.key(key); if (key && (key !== c1.now() || hearsay(kind)) && may(RULE[kind])) say(ROOM + " set the " + (kind === "ground" ? "background" : kind === "face" ? "wheel" : kind) + " to " + c1.nameOf(kind === "ground" ? ground.wire(key) : key)); return; } // Near-black goes out as its colour, which older copies know as well
     var set = kind === "mode" ? S.MODES : S.OVERLAYS;
     if (kind === "over") key = overKey(key);
     if (look[kind] === key && !hearsay(kind) || !may(RULE[kind])) return;
@@ -1088,7 +1134,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   var GROUNDS = { "near-black": { name: "Near-black", colour: "#0d0d0f" }, tint: { name: "Tint" }, black: { name: "Black" }, matte: { name: "Matte" }, navy: { name: "Navy", colour: "#12213f" }, slate: { name: "Slate", colour: "#26303b" }, forest: { name: "Forest", colour: "#132a20" }, plum: { name: "Plum", colour: "#2d1a36" }, brown: { name: "Brown", colour: "#30221a" } };
   var ground = (function () {
     var sheet = el("div", "ll-room"), FADE = 1000, WAIT = 6000, lit = "", src = "", trial = "", cap = el("div");
-    var SHADES = ["room", "field", "menu", "menu2", "seg"];
+    var SHADES = ["room"];
     // Tint keeps every film between 5.5% and 18% on each of red, green and blue: a white one never gets bright enough to hurt the words, and a pure red one never glares
     cap.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
     cap.innerHTML = "<svg width='0' height='0' aria-hidden='true'><filter id='ll-cap' color-interpolation-filters='sRGB'><feComponentTransfer>" + ["R", "G", "B"].map(function (c) { return "<feFunc" + c + " type='table' tableValues='.055 .1 .135 .16 .18'/>"; }).join("") + "</feComponentTransfer></filter></svg>";
@@ -1124,7 +1170,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function code(k) { return has(GROUNDS, k) ? GROUNDS[k].colour || "" : k; }
     function css(c) { return "rgb(" + c.map(Math.round).join(",") + ")"; }
     function step(c, to, a) { return c.map(function (v) { return v + (to - v) * a; }); }
-    function steps(c) { return { room: css(c), field: "rgba(0,0,0,.28)", menu: css(step(c, 255, 0.09)), menu2: css(step(c, 255, 0.18)), seg: css(step(c, 255, 0.24)) }; } // the rest is white over it, in theme.css
+    function steps(c) { return { room: css(c) }; } // fields, buttons and menus are the same in every room: theme.css
     // A mode brings its own colours (theme.css); the room's Background is back when it ends
     function paint() {
       var k = trial || now(), c = !look.mode && code(k), by = c && steps(rgb(c));
@@ -1213,8 +1259,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     return { set: SET, fix: lift, key: key, now: now, usual: usual, nameOf: nameOf, code: code, contrast: contrast, shades: shades, paint: paint, trying: function () { return trial; }, attempt: function (k) { if (trial === k) return; trial = k; paint(); } };
   })();
 
-  /* The channel message is the one thing an unattended room keeps, so the mode, the Background and the accent are tucked in there as an invisible tag:
-     <span class="ll-keep ll-m-anime ll-o-show ll-g-plum-... ll-a-blue-... ll-t-..."></span>, with the time each was switched. Only people
+  /* The channel message is the one thing an unattended room keeps, so the mode, the Background, the accent and the look of the wheel are tucked in there as an invisible tag:
+     <span class="ll-keep ll-m-anime ll-o-show ll-g-plum-... ll-a-blue-... ll-f-close-... ll-t-..."></span>, with the time each was switched. Only people
      CyTube allows to edit the message can write it, and several of them may be here at once:
      - They take turns, and whoever finds the right tag already there does nothing.
      - If two disagree, the later switch wins on both screens, so they can't keep undoing each other.
@@ -1224,17 +1270,17 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   function untag(html) { return String(html || "").replace(TAG, ""); }
   function tagged(html) {
     var t = /class="ll-keep([^"]*)"/.exec(html || ""); if (!t) return null;
-    var m = / ll-m-(\w+)/.exec(t[1]), o = / ll-o-(\w+)/.exec(t[1]), g = / ll-g-(\w+)-(\w+)/.exec(t[1]), a = / ll-a-(\w+)-(\w+)/.exec(t[1]), w = / ll-t-(\w+)-(\w+)/.exec(t[1]);
+    var m = / ll-m-(\w+)/.exec(t[1]), o = / ll-o-(\w+)/.exec(t[1]), g = / ll-g-(\w+)-(\w+)/.exec(t[1]), a = / ll-a-(\w+)-(\w+)/.exec(t[1]), f = / ll-f-(\w+)-(\w+)/.exec(t[1]), w = / ll-t-(\w+)-(\w+)/.exec(t[1]);
     o = o ? overKey(o[1]) : ""; function hue(c1, x) { var k = c1.key(x.replace(/^x(?=.{6}$)/, "#")); return k === c1.usual() ? "" : k; } // "0": an older copy of this script, and what is usual there
-    return { mode: m && has(S.MODES, m[1]) ? m[1] : "", over: has(S.OVERLAYS, o) ? o : "", ground: g ? hue(ground, g[1] !== "0" ? g[1] : ground.before()) : "", accent: a ? hue(accent, a[1]) : "", at: { mode: w ? parseInt(w[1], 36) : 1, over: w ? parseInt(w[2], 36) : 1, ground: g ? parseInt(g[2], 36) || 0 : 0, accent: a ? parseInt(a[2], 36) || 0 : 0 } };
+    return { mode: m && has(S.MODES, m[1]) ? m[1] : "", over: has(S.OVERLAYS, o) ? o : "", ground: g ? hue(ground, g[1] !== "0" ? g[1] : ground.before()) : "", accent: a ? hue(accent, a[1]) : "", face: f ? hue(wface, f[1]) : null, at: { mode: w ? parseInt(w[1], 36) : 1, over: w ? parseInt(w[2], 36) : 1, ground: g ? parseInt(g[2], 36) || 0 : 0, accent: a ? parseInt(a[2], 36) || 0 : 0, face: f ? parseInt(f[2], 36) || 0 : 0 } };
   }
   /* A colour that was picked stays in the tag also when it is the usual one, with its time: an older copy can have another usual one, and a page that missed the
      switch learns of it. Without that, one page takes the tag out and the other puts it back */
-  function worth() { return !!(firm.mode.key || firm.over.key || firm.ground.key || firm.accent.key || firm.ground.at || firm.accent.at); }
+  function worth() { return !!(firm.mode.key || firm.over.key || firm.ground.key || firm.accent.key || firm.ground.at || firm.accent.at || firm.face.at); }
   // an older copy with nothing of its own to keep takes the whole tag out, an accent and Tint with it: that isn't somebody's wish
   function bare1() { var g = firm.ground; return !firm.mode.key && !firm.over.key && (!g.at || (g.key || ground.usual()) === ground.before()); }
   function withTag(text) {
-    var m = firm.mode, o = firm.over, g = firm.ground, a = firm.accent, tag = worth() ? '<span class="ll-keep' + (m.key ? " ll-m-" + m.key : "") + (o.key ? " ll-o-" + o.key : "") + (g.at ? " ll-g-" + ground.word(g.key || ground.usual()) + "-" + g.at.toString(36) : "") + (a.at ? " ll-a-" + (a.key || accent.usual()).replace("#", "x") + "-" + a.at.toString(36) : "") + " ll-t-" + m.at.toString(36) + "-" + o.at.toString(36) + '"></span>' : "";
+    var m = firm.mode, o = firm.over, g = firm.ground, a = firm.accent, f = firm.face, tag = worth() ? '<span class="ll-keep' + (m.key ? " ll-m-" + m.key : "") + (o.key ? " ll-o-" + o.key : "") + (g.at ? " ll-g-" + ground.word(g.key || ground.usual()) + "-" + g.at.toString(36) : "") + (a.at ? " ll-a-" + (a.key || accent.usual()).replace("#", "x") + "-" + a.at.toString(36) : "") + (f.at ? " ll-f-" + (f.key || wface.usual()) + "-" + f.at.toString(36) : "") + " ll-t-" + m.at.toString(36) + "-" + o.at.toString(36) + '"></span>' : "";
     return text.length + tag.length > 20000 ? text : text + tag; // CyTube cuts the message there
   }
   function savers() { var n = CHANNEL.perms ? CHANNEL.perms.motdedit : 3; return runners().filter(function (k) { return same(k, CLIENT.name) || rankOf(k) >= n; }); }
@@ -1245,8 +1291,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   function save() {
     if (!inStep || letGo || !named() || !window.hasPermission("motdedit")) return;
     var t = tagged(CHANNEL.motd), text = untag(CHANNEL.motd), now = performance.now();
-    var m = firm.mode.key, o = firm.over.key, g = firm.ground.key, a = firm.accent.key; // never hearsay
-    if (t ? t.mode === m && t.over === o && t.ground === g && t.accent === a : !worth()) return;
+    var m = firm.mode.key, o = firm.over.key, g = firm.ground.key, a = firm.accent.key, f = firm.face; // never hearsay
+    if (t ? t.mode === m && t.over === o && t.ground === g && t.accent === a && (f.at ? t.face === f.key : t.face === null) : !worth()) return;
     if (withTag(text) === text && !t) return; // too long to hold it
     /* The same message three times within ten minutes: somebody keeps undoing it. Then it is left alone until the look or the words change, or the first of the three is ten minutes old */
     var full1 = withTag(text); same3 = same3.filter(function (x) { return x.full === full1 && now - x.at < 600000; }); if (same3.length >= 3) { keepTimer = setTimeout(save, 600050 - (now - same3[0].at)); return; }
@@ -1295,6 +1341,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     } else if (m.kind === "mode") p.append(who, m.key ? " turned on " + S.MODES[m.key].name : " switched back to the everyday look");
     else if (m.kind === "ground") p.append(who, " set the background to " + ground.nameOf(m.key));
     else if (m.kind === "accent") p.append(who, " set the accent to " + accent.nameOf(m.key));
+    else if (m.kind === "face") p.append(who, " set the wheel to " + wface.nameOf(m.key));
     else if (m.kind === "over") p.append(who, m.key ? " put " + S.OVERLAYS[m.key].name + " over the video" : " took the picture off the video");
     else p.append(who, m.text);
     if (!p.parentNode) box.append(p);
@@ -1595,11 +1642,10 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       };
     })()
   };
-  if (!has(FACES, prefs.face)) prefs.face = has(FACES, S.WHEEL_LOOK) ? S.WHEEL_LOOK : "dial";
 
   /* ===== the wheel ===== */
   var wheel = (function () {
-    var box = el("section"), open = false, byItself = false, view = null, closer, raf, last = 0, tellTimer;
+    var box = el("section"), faceK = wface.now() /* the look it is drawn in */, open = false, byItself = false, view = null, closer, raf, last = 0, tellTimer;
     box.id = "ll-wheel"; box.hidden = true; box.setAttribute("aria-label", "The wheel");
     var arena = el("div", "ll-arena"), top = el("div", "ll-wtop"), disc = el("div", "ll-disc"), face = el("canvas", "ll-face"), c = face.getContext("2d"), passing = el("div", "ll-passing"), ticket = el("div", "ll-ticket");
     var hub = button("ll-hub", "Spin", function () { go(); });
@@ -1615,17 +1661,17 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       g.mark = function () { [].forEach.call(g.children, function (b) { var on = b.dataset.is === now(); b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; }); };
       return g;
     }
-    // how loud, and which look: this screen's own business, nobody else hears about it
+    // how loud: this screen's own business, nobody else hears about it
     var LOUD = { off: "Off", quiet: "Quiet", normal: "Normal", loud: "Loud" };
     function loudness() { return prefs.sound ? prefs.volume : "off"; }
     function sample() { [0, 110, 260].forEach(function (ms, i) { setTimeout(function () { sound.clack(i / 2); }, ms); }); }
-    var vol = choices("ll-vol", "Sound of the wheel, on your screen only", Object.keys(LOUD), function (k) { return LOUD[k]; }, loudness, function (k) {
+    var vol = choices("ll-vol", "Sound of the wheel", Object.keys(LOUD), function (k) { return LOUD[k]; }, loudness, function (k) {
       prefs.sound = k !== "off"; if (prefs.sound) prefs.volume = k; store("prefs", prefs); sound.wake(); sound.level(); setTimeout(sample, 60); api.refresh();
     });
     vol.hidden = true; vol.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); vol.hidden = true; api.refresh(); soundB.focus(); } });
     var soundBox = el("div", "ll-sound"); soundBox.append(soundB, vol);
-    var faceBs = choices("ll-faces", "Look of the wheel, on your screen only", Object.keys(FACES), function (k) { return FACES[k].name; }, function () { return prefs.face; }, function (k) { api.face(k); });
-    [].forEach.call(faceBs.children, function (b) { b.title = "How the wheel looks on your screen. Everyone still gets the same winner."; });
+    var faceBs = choices("ll-faces", "Look of the wheel, for the whole room", Object.keys(FACES), function (k) { return FACES[k].name; }, function () { return faceK; }, function (k) { switchLook("face", k); });
+    [].forEach.call(faceBs.children, function (b) { b.title = "How the wheel looks, for the whole room"; });
     top.append(closeB, soundBox, faceBs); face.setAttribute("aria-hidden", "true");
     ticket.hidden = true; ticket.setAttribute("role", "status");
     disc.append(face, hub); arena.append(top, disc, passing, ticket);
@@ -1747,7 +1793,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function near(v, to, rate, dt) { return Math.abs(to - v) < 0.004 ? to : v + (to - v) * (1 - Math.exp(-rate * dt)); }
     // u: how many px one unit of the look's 1440 x 1080 is here. The look sits in the middle; in a narrow window its empty sides go first
     function measure() {
-      var w = arena.clientWidth, h = arena.clientHeight, f = FACES[prefs.face], u = Math.max(0.1, Math.min(w / f.needs[1], h / 1080)), d = Math.min(window.devicePixelRatio || 1, 2 / u), spare = h - 1080 * u;
+      var w = arena.clientWidth, h = arena.clientHeight, f = FACES[faceK], u = Math.max(0.1, Math.min(w / f.needs[1], h / 1080)), d = Math.min(window.devicePixelRatio || 1, 2 / u), spare = h - 1080 * u;
       area = { u: u, w: w, h: h, d: d, x: Math.min(Math.max((w - 1440 * u) / 2, -f.needs[0] * u), w - (f.needs[0] + f.needs[1]) * u), y: f.middle ? spare / 2 : Math.min(spare, Math.max(spare / 2, 60)) };
       face.width = Math.round(w * d); face.height = Math.round(h * d);
       box.style.setProperty("--u", u + "px"); box.style.setProperty("--ox", area.x + "px"); box.style.setProperty("--oy", area.y + "px");
@@ -1756,8 +1802,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     // fits the names and has their pictures made, unless that is already done for exactly these
     function fitNames(list, wait) {
       PAL.lamp = rgb("--lamp", PAL.lamp); PAL.dark = rgb("--lamp-ink", PAL.dark);
-      var key = prefs.face + PAL.dark + "\n" + list.join("\n"); if (key === laid && !stale) return;
-      if (key !== laid) F.heat = []; laid = key; laidAt = performance.now(); stale = false; F.names = list.slice(); FACES[prefs.face].lay(c, F.names, wait);
+      var key = faceK + PAL.dark + "\n" + list.join("\n"); if (key === laid && !stale) return;
+      if (key !== laid) F.heat = []; laid = key; laidAt = performance.now(); stale = false; F.names = list.slice(); FACES[faceK].lay(c, F.names, wait);
     }
     // while the wheel is closed: have the pictures ready before somebody else's spin opens it
     function ahead() { clearTimeout(aheadTimer); if (prefs.auto && picks.length > 1) aheadTimer = setTimeout(function () { if (!open) fitNames(shown()); }, 1200); }
@@ -1784,21 +1830,21 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         F.step = Math.max(0, a - angleAt(view.route, t - 1 / 60));
         for (i = Math.min(n - 1, Math.floor(Math.max(0, a - F.turn) / (TAU / n))); i > 0; i--) F.heat[(under(a, n) + i) % n] = 1; // every name that went by lights, even between two frames
         F.turn = a; moving = true;
-        if (under(a, n) !== hot) { hot = under(a, n); sound.clack(Math.pow(KIT.clamp(t / view.route.secs), 2)); if (FACES[prefs.face].caption) passingName(F.names[hot]); }
+        if (under(a, n) !== hot) { hot = under(a, n); sound.clack(Math.pow(KIT.clamp(t / view.route.secs), 2)); if (FACES[faceK].caption) passingName(F.names[hot]); }
       }
       for (i = 0; i < n; i++) { h = i === hot ? 1 : calm.matches ? 0 : near(F.heat[i] || 0, 0, 7, dt); if (h !== F.heat[i]) moving = true; F.heat[i] = h; }
       var r = near(F.rest, going ? 0 : 1, 6, dt), w = near(F.won, view && view.done ? 1 : 0, 6, dt);
       if (calm.matches) { r = 1; w = view && view.done ? 1 : 0; }
       if (r !== F.rest || w !== F.won) moving = true; F.rest = r; F.won = w;
       var q = area.d * area.u; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, face.width, face.height); c.globalAlpha = 1; c.setTransform(q, 0, 0, q, area.x * area.d, area.y * area.d);
-      FACES[prefs.face].draw(c, F);
+      FACES[faceK].draw(c, F);
       if (moving) wake();
     }
     function passingName(t) { passing.className = "ll-passing"; fill(passing, el("span", "", t)); }
     function quiet(t) { passing.className = "ll-passing ll-quiet"; passing.textContent = t; }
     // the winner's name as large as the panel allows, with everything under it still in view
     function fit() {
-      var name = ticket.querySelector("strong"), t = FACES[prefs.face].title, u = area.u; if (!name) return;
+      var name = ticket.querySelector("strong"), t = FACES[faceK].title, u = area.u; if (!name) return;
       for (var s = t.max; s >= t.min; s -= 2) { name.style.fontSize = s * u + "px"; if (name.offsetHeight <= t.high * u && name.scrollWidth <= name.clientWidth + 1 && ticket.offsetHeight <= area.h - 80 * u) break; }
     }
     function showTicket(s) {
@@ -1839,15 +1885,15 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         if (!turning()) { view = null; ticket.hidden = true; }
         settle();
       },
-      show: function (s) { api.busy = false; view = s; sound.check(); s.route = route(s.plan, s.names.length, FACES[prefs.face]); ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else api.refresh(); if (open && FACES[prefs.face].caption && !calm.matches) passingName(s.names[Math.max(0, hot)]); },
-      // the other look, also in the middle of a spin: same winner, same second
+      show: function (s) { api.busy = false; view = s; sound.check(); s.route = route(s.plan, s.names.length, FACES[faceK]); ticket.hidden = true; undo = null; clearTimeout(closer); if (!open && (prefs.auto || s.mine)) api.open(!s.mine); else api.refresh(); if (open && FACES[faceK].caption && !calm.matches) passingName(s.names[Math.max(0, hot)]); },
+      // the other look, on this screen (setLook calls it when the room switches), also in the middle of a spin: same winner, same second
       face: function (k) {
-        if (!has(FACES, k) || k === prefs.face) return;
-        FACES[prefs.face].drop(); laid = null; stale = "colours"; // the other look's pictures are let go
-        prefs.face = k; store("prefs", prefs); if (view) view.route = route(view.plan, view.names.length, FACES[k]);
+        if (!has(FACES, k) || k === faceK) return;
+        FACES[faceK].drop(); laid = null; stale = "colours"; // the other look's pictures are let go
+        faceK = k; if (view) view.route = route(view.plan, view.names.length, FACES[k]);
         area.w = 0; api.refresh();
       },
-      now: function () { return { face: prefs.face, names: F.names.slice(), turn: F.turn, route: view && view.route, going: going, done: !!view && !!view.done, unblurred: KIT.todo }; },
+      now: function () { return { face: faceK, names: F.names.slice(), turn: F.turn, route: view && view.route, going: going, done: !!view && !!view.done, unblurred: KIT.todo }; },
       win: function (s, quiet) {
         if (view !== s) return;
         api.refresh(); if (!open) return;
@@ -1869,8 +1915,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         var e = shown(), n = picks.length + pending.length, busy = turning() && view === spin, can = may("WHO_CAN_SPIN"), edit = may("WHO_CAN_EDIT_THE_WHEEL"), done = view && view.done;
         var heard = sound.state(), stuck = heard === "blocked", say0 = stuck ? "Click for sound" : "Sound " + (prefs.sound ? (prefs.volume === "normal" ? "on" : prefs.volume) : "off");
         if (soundB.textContent !== say0) fill(soundB, [icon(prefs.sound && !stuck ? "sound" : "mute"), say0]);
-        soundB.classList.toggle("ll-stuck", stuck); soundB.title = stuck ? "Your browser is keeping this page silent. Click here to allow the wheel's sound." : "How loud the wheel is on your screen"; soundB.setAttribute("aria-expanded", !vol.hidden);
-        vol.mark(); faceBs.mark(); Object.keys(FACES).forEach(function (k) { box.classList.toggle("ll-look-" + k, k === prefs.face); });
+        soundB.classList.toggle("ll-stuck", stuck); soundB.title = stuck ? "Your browser is keeping this page silent. Click here to allow the wheel's sound." : "How loud the wheel is"; soundB.setAttribute("aria-expanded", !vol.hidden);
+        vol.mark(); faceBs.mark(); faceBs.hidden = !may("WHO_CAN_SWITCH_OVERLAYS"); Object.keys(FACES).forEach(function (k) { box.classList.toggle("ll-look-" + k, k === faceK); });
         hub.textContent = api.busy ? "\u2026" : "Spin"; hub.disabled = !can || busy || api.busy || swapping || !!leaving || n < 2; hub.tabIndex = done ? -1 : 0; hub.setAttribute("aria-label", "Spin the wheel for everyone");
         h2.textContent = n ? count(n, "pick") + " on the wheel" : "The wheel is empty";
         sub.textContent = !named() ? "Watching only. Type a name below to join in." : asking || !inStep && canAsk() ? "Catching up with the room\u2026" : !canAsk() ? "You can't chat here, so you can only watch." : blocked() ? "Still waiting for the room's list, so this can't spin yet." : unsure() ? "Nobody here has confirmed this list yet." : edit ? "The whole room shares this list." : "Moderators look after this list.";
@@ -1884,7 +1930,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           againB.title = "Swaps the picks from the playlist for other random ones, for everyone. Picks that aren\u2019t on the playlist stay.";
         }
         if (!view) quiet(n > 1 ? (can ? "Everyone sees the same spin" : named() ? "Moderators spin this one" : "When someone spins, you'll see it here") : n ? "One more pick and it can spin" : "Everyone throw a pick in, then spin");
-        else if (busy && calm.matches) quiet("Picking\u2026"); else if (busy && !FACES[prefs.face].caption) quiet("");
+        else if (busy && calm.matches) quiet("Picking\u2026"); else if (busy && !FACES[faceK].caption) quiet("");
         var cur = titles(), hit = done ? view.name : null;
         fill(names, cur.concat(pending).map(function (t, i) {
           var li = el("li", i >= cur.length ? "ll-wait" : hit && same(t, hit) ? "ll-hit" : ""), by = i < cur.length ? picks[i].by : "";
@@ -1916,15 +1962,19 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   /* ===== the frame: the video, the words under it, and one panel beside it =====
      CyTube's own buttons stay in the page, out of sight, and the ones here press them. So whatever CyTube allows somebody, or
      changes about a button later, holds here too. */
-  var side = el("aside"), deck = el("div"), stage = el("div"), cards = {}, panel = { open: true, tab: "next", tv: false, layout: "stack", low: "", split: 0.5 };
+  var side = el("aside"), deck = el("div"), stage = el("div"), cards = {}, panel = { open: true, tab: "next", tv: false, layout: "stack", surface: "frost", low: "", split: 0.5 }, SURFACES = [["see", "See-through"], ["frost", "Frost"], ["acrylic", "Acrylic"]];
   /* Two layouts, each person's own choice. TABS: one part at a time. STACK: Up Next on top, always in sight, and one card below it with Lists, Station or Chat (panel.low).
      A narrow or low window has tabs, whatever was chosen. They are the same parts in another order (lay, below), and the video is never touched */
   var small = window.matchMedia("(max-width: 760px), (max-aspect-ratio: 1/1), (max-height: 560px)"), stacked = false;
+  function beside() { return !small.matches; } // both layouts: the column beside the video, with the poll and the people under it
   function cur() { return stacked ? panel.low : panel.tab; }
   function onTab(v) { return cur() === v || stacked && v === "next"; }
   function seen(v) { return panel.open && onTab(v); }
   side.id = "ll-side"; deck.id = "ll-deck"; stage.id = "ll-stage"; side.setAttribute("aria-label", "Up Next and chat"); stage.append(el("p"));
-  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = typeof was.tab === "string" ? was.tab : "next"; panel.tv = !!was.tv; if (was.layout === "tabs") panel.layout = "tabs"; if (typeof was.low === "string") panel.low = was.low; if (was.split >= 0.25 && was.split <= 0.75) panel.split = +was.split; } })(loadAll("panel"));
+  (function (was) { if (was && typeof was === "object") { panel.open = was.open !== false; panel.tab = typeof was.tab === "string" ? was.tab : "next"; panel.tv = !!was.tv; if (was.layout === "tabs") panel.layout = "tabs"; if (typeof was.low === "string") panel.low = was.low; if (was.split >= 0.25 && was.split <= 0.75) panel.split = +was.split; }
+    // the surface has a place of its own: an earlier version open in another tab writes "panel" anew, without it. Where only "panel" has one (the first l5), it moves over, once
+    var known = function (v) { return SURFACES.some(function (x) { return x[0] === v; }); }, own = load("surface", null); if (known(own)) panel.surface = own; else if (was && known(was.surface)) { panel.surface = was.surface; store("surface", panel.surface); }
+  })(loadAll("panel"));
   try { ["panels", "grow"].forEach(function (k) { localStorage.removeItem(THEIRS + k); }); } catch (e) { /* private window */ } // what the old layout kept
   function menus() { frame.sync(); }
   function heads() { frame.tidy(); }
@@ -2673,7 +2723,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     var h2 = el("h2"), sub = el("p"), who = el("p", "ll-who"), tabs = {}, tabBar = el("nav", "ll-tabs");
     function card(key, title, folds) {
       var c = el("section", "ll-card ll-" + key), b = el("div", "ll-body"); cards[key] = { box: c, body: b, open: !folds };
-      if (folds) { var f = button("ll-fold", "", function () { if (stacked && key === "poll") { pollUp = false; heading(); } else fold(key, !cards[key].open); }); f.append(title, el("small")); cards[key].small = f.lastChild; cards[key].fold = f; c.append(f); }
+      if (folds) { var f = button("ll-fold", "", function () { if (beside() && key === "poll") { pollUp = false; heading(); } else fold(key, !cards[key].open); }); f.append(title, el("small")); cards[key].small = f.lastChild; cards[key].fold = f; c.append(f); }
       c.append(b); return c;
     }
     function fold(key, open) { var c = cards[key]; c.open = open; c.box.classList.toggle("ll-shut", !open); c.fold.setAttribute("aria-expanded", open); heading(); }
@@ -2689,17 +2739,16 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       skipN.textContent = m && +m[1] ? m[1] + " of " + m[2] : ""; skipT.textContent = done ? "Voted" : "Skip"; skipI.className = miniI.className = "ll-ic ll-i-" + (done ? "tick" : "skip");
       [skipB, miniS].forEach(function (b) { b.disabled = done; b.hidden = no; if (b !== skipB) b.title = say; b.setAttribute("aria-label", say); }); skipB.dataset.say = done ? "You voted to skip" : "Vote to skip";
     }
-    /* The top buttons are icons; the word of the one that is pointed at comes on the quiet line next to them, as near to it as there is room, and never over another button.
+    /* The top buttons are icons; the word of the one that is pointed at comes right below it, and never over another button.
        Looked up from the pointer's place, because a button that is switched off says nothing itself */
     var tipB = el("div", "ll-tip"), tipOf = null; tipB.hidden = true; tipB.setAttribute("aria-hidden", "true");
     function tip(b) {
       if (b && (b.hidden || b.getAttribute("aria-expanded") === "true")) b = null; if (b === tipOf) return; tipOf = b; tipB.hidden = !b; if (!b) return;
-      tipB.textContent = b === skipB ? b.dataset.say : b === wheelB ? "Wheel" : b === lookB ? "Look" : b === fullB ? "Full screen" : "More"; if (tipB.parentNode !== side) side.append(tipB); tipB.style.maxWidth = ""; tipB.classList.remove("ll-tip2");
-      var s = side.getBoundingClientRect(), r = b.getBoundingClientRect(), h = (stacked ? headB : titleB).getBoundingClientRect(), n = sub.getBoundingClientRect(), t = h2.getBoundingClientRect(), left = h.left + 8, right = h.right - 8, y, f = one(":scope > .ll-add", side), low = 1e9;
-      if (stacked) { [shufB, clearB].forEach(function (w) { if (!w.hidden) right = Math.min(right, w.getBoundingClientRect().left - 4); }); y = (n.top + n.bottom) / 2; }
-      else if (r.top < t.bottom - 4) { right = wheelB.getBoundingClientRect().left - 2; left = h.left + 2; y = n.height ? (n.top + n.bottom) / 2 : (t.top + t.bottom) / 2; if (b === skipB && b.disabled && tipB.offsetWidth > right - left) tipB.textContent = "Voted"; if (tipB.offsetWidth > right - left) { tipB.classList.add("ll-tip2"); tipB.style.maxWidth = Math.floor(right - left) + "px"; } low = Math.min(h.bottom, f && f.offsetWidth ? f.getBoundingClientRect().top : 1e9) - 1; } // title and buttons on one line: a word that is too long for the title's place goes on two lines, and it stays above the field
-      else { y = (t.top + t.bottom) / 2; left = Math.max(left, Math.min((n.top < t.bottom ? n : t).right + 6, right - tipB.offsetWidth)); } // beside the title and the count, above the buttons
-      var w1 = tipB.offsetWidth; tipB.style.left = Math.round(Math.max(left, Math.min((r.left + r.right - w1) / 2, right - w1)) - s.left) + "px"; tipB.style.top = Math.max(2, Math.floor(Math.min(y - tipB.offsetHeight / 2, low - tipB.offsetHeight) - s.top + side.scrollTop)) + "px";
+      tipB.textContent = b === skipB ? b.dataset.say : b === wheelB ? "Wheel" : b === lookB ? "Look" : b === fullB ? "Full screen" : "More"; if (tipB.parentNode !== side) side.append(tipB);
+      var s = side.getBoundingClientRect(), r = b.getBoundingClientRect(), h = headB.getBoundingClientRect(), left = h.left + 8, right = h.right - 8, w1 = tipB.offsetWidth;
+      var x = Math.max(left, Math.min((r.left + r.right - w1) / 2, right - w1)), y = h.bottom + 2, t1 = tabs.next.offsetHeight && tabs.next.getBoundingClientRect(); if (t1) y = (t1.top + t1.bottom) / 2 - .42 * parseFloat(getComputedStyle(tabs.next).fontSize) - tipB.offsetHeight; // Tabs: between the icons and the words of the tabs. Else beside a button of the line below, not on it
+      side.querySelectorAll("button, input").forEach(function (o) { var q = o.getBoundingClientRect(); if (q.width && !headB.contains(o) && !tabBar.contains(o) && q.top < y + tipB.offsetHeight && q.bottom > y && q.left < x + w1 && q.right > x) x = Math.max(left, q.left - 4 - w1); });
+      tipB.style.left = Math.round(x - s.left) + "px"; tipB.style.top = Math.round(y - s.top + side.scrollTop) + "px";
     }
     function tips(box) {
       var all = [wheelB, skipB, lookB, fullB, moreB];
@@ -2790,24 +2839,24 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
 
     /* ----- the list: a title, then one quiet line ----- */
     var FROM1 = { gd: "Drive", fi: "File", vi: "Vimeo", dm: "Dailymotion", tw: "Twitch", tv: "Twitch", tc: "Twitch", sc: "SoundCloud", cu: "Embed", pt: "PeerTube", od: "Odysee", bc: "BitChute", bn: "Banned", nv: "Nico", sb: "Streamable" };
-    function meta(m, temp) { return [m.seconds ? long(m.seconds) : "Live", FROM1[m.type], temp ? "Plays once" : ""].filter(Boolean).join(" \u00B7 "); }
+    function meta(m) { return [m.seconds ? long(m.seconds) : "Live", FROM1[m.type]].filter(Boolean).join(" \u00B7 "); }
     function picture(m) { // YouTube's own small picture; a drawn tile for the rest
       var a = el("span", "ll-art"), from = ground.preview(m), h = 0; for (var i = 0; i < m.title.length; i++) h = (h * 31 + m.title.charCodeAt(i)) % 360; a.style.setProperty("--h", h);
       if (from) { var im = el("img"); im.alt = ""; im.loading = "lazy"; im.onerror = function () { im.remove(); }; im.src = from; a.append(im); } return a;
     }
-    var toListB = button("ll-btn ll-tolist", "", null, "Add to a list\u2026"); toListB.setAttribute("aria-haspopup", "menu"); toListB.append(ic("listadd"));
     var rowB = button("ll-btn ll-rowmore", "", null, "More for this video"); rowB.setAttribute("aria-haspopup", "menu"); rowB.append(ic("more"));
     function inSight() { // only the rows one can see, and some around them, have those buttons and a start time: there can be thousands of rows, and it would cost each of them time
-      var q = id("queue"), put = S.LISTS && lists.is().connected, all, lo, hi, mid, some = []; if (!q || !put && !stacked || !seen("next")) return; all = q.children; lo = 0; hi = all.length - 1; if (hi < 0) return;
+      var q = id("queue"), put = S.LISTS && lists.is().connected, all, lo, hi, mid, some = [], does = false; if (!q || !seen("next")) return; all = q.children; lo = 0; hi = all.length - 1; if (hi < 0) return;
       while (lo < hi) { mid = lo + hi >> 1; if (all[mid].offsetTop + all[mid].offsetHeight > q.scrollTop - 600) hi = mid; else lo = mid + 1; }
       for (; lo < all.length && all[lo].offsetTop < q.scrollTop + q.clientHeight + 600; lo++) some.push(all[lo]);
-      some.forEach(function (li) { if (put && !one(".ll-tolist", li)) li.append(toListB.cloneNode(true)); if (!stacked) return; if (!one(".ll-rowmore", li) && one(".btn-group .btn", li)) li.append(rowB.cloneNode(true)); when(li); });
+      some.forEach(function (li) { var b = one(".ll-rowmore", li), can1 = put || !!one(".btn-group .btn", li); if (can1) { does = true; if (!b) li.append(rowB.cloneNode(true)); } else if (b) b.remove(); when(li); });
+      side.classList.toggle("ll-does", does); // a name makes room for buttons only where there are some
     }
     /* When each one starts, by this computer's clock: how far the video is comes from CyTube every few seconds, the lengths from the running order. After the last one CyTube goes on with the first.
        From the first one without a length on (a live video) nobody can know, so nothing is said */
     var starts = {}, clockT;
     function reckon() {
-      starts = {}; var l = up.line, c = up.at(up.cur), left = up.left(), t, i, x; if (!stacked || c < 0 || left == null) return; t = Date.now() + left * 1000;
+      starts = {}; var l = up.line, c = up.at(up.cur), left = up.left(), t, i, x; if (c < 0 || left == null) return; t = Date.now() + left * 1000;
       for (i = 1; i < l.length; i++) { x = l[(c + i) % l.length]; if (!x.secs) return; starts[x.uid] = t; t += x.secs * 1000; }
     }
     function clock1(t) { var ahead = t - Date.now(), d = new Date(t), o = { hour: "numeric", minute: "2-digit" }; if (ahead > 6 * 864e5) return ""; if (ahead > 72e6) o.weekday = "short"; return "starts " + d.toLocaleTimeString([], o); }
@@ -2815,19 +2864,20 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       var w = one(".ll-when", li), n, t, on, left; if (!w) return; on = li.classList.contains("queue_active"); n = (/pluid-(\d+)/.exec(li.className) || [])[1];
       if (on) { left = up.left(); t = left == null ? "" : long(left) + " left"; } else t = has(starts, n) ? clock1(starts[n]) : ""; if (w.textContent !== t) w.textContent = t;
     }
-    function tick1() { if (stacked && !document.hidden && seen("next")) { reckon(); inSight(); } }
+    function tick1() { if (!document.hidden && seen("next")) { reckon(); inSight(); } }
     function rowMenu(li) { return function (line, head) {
       var m = $(li).data("media") || { title: "" }, temp = li.classList.contains("queue_temp"); function go(k, t, o) { var b = one(".qbtn-" + k, li); if (b) pop.append(row(t, function () { shut(); b.click(); }, o)); }
-      head(m.title); if (!li.classList.contains("queue_active")) go("next", "Play next"); go("play", "Play now"); go("tmp", temp ? "Keep on the list" : "Play once, then remove"); go("delete", "Remove", { danger: 1 });
+      var on = li.classList.contains("queue_active"); head(m.title); if (on || !window.matchMedia("(hover: hover)").matches) { if (!on) go("next", "Play next"); go("play", "Play now"); } /* where a row can be pointed at, these two are on it */
+      if (S.LISTS && lists.is().connected) pop.append(row("Add to a list\u2026", function () { shut(); saved.toList(m, one(".ll-rowmore", li)); })); go("tmp", temp ? "Keep on the list" : "Play once, then remove"); go("delete", "Remove", { danger: 1 });
     }; }
     window.addEventListener("resize", inSight);
-    side.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".ll-tolist"), li = b && b.closest("#queue > li"); if (li) saved.toList($(li).data("media"), b); b = e.target.closest && e.target.closest(".ll-rowmore"); li = b && b.closest("#queue > li"); if (li) menu(rowMenu(li), b); });
+    side.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".ll-rowmore"), li = b && b.closest("#queue > li"); if (li) menu(rowMenu(li), b); });
     function dress(li) {
       var m = $(li).data("media"); if (!m) return;
-      var temp = li.classList.contains("queue_temp"), buttons = li.querySelectorAll(".btn-group .btn"), on = stacked && li.classList.contains("queue_active"), by = (li.getAttribute("title") || "").replace(/^Added by: /, ""), sig = m.title + "|" + m.seconds + "|" + temp + "|" + buttons.length + (stacked ? "|" + on + "|" + by : ""), t = one(".qe_title", li); if (li.llSig === sig || !t) return; li.llSig = sig;
+      var temp = li.classList.contains("queue_temp"), buttons = li.querySelectorAll(".btn-group .btn"), on = li.classList.contains("queue_active"), by = (li.getAttribute("title") || "").replace(/^Added by: /, ""), sig = m.title + "|" + m.seconds + "|" + temp + "|" + buttons.length + "|" + on + "|" + by, t = one(".qe_title", li); if (li.llSig === sig || !t) return; li.llSig = sig;
       if (!one(".ll-art, img", li)) li.prepend(picture(m));
       var l = one(".ll-meta", li); if (!l) { l = el("span", "ll-meta"); t.title = m.title; t.after(l); }
-      if (!stacked) l.textContent = meta(m, temp); else { l.textContent = ""; add(l, on ? el("b", "", "Playing") : el("span", "", m.seconds ? long(m.seconds) : "Live"), el("span", "ll-mid ll-when"), FROM1[m.type] ? el("span", "ll-mid", FROM1[m.type]) : null, temp ? el("span", "ll-mid", "once") : null, by ? el("span", "ll-mid", by) : null); if (on && !m.seconds) l.children[1].before(el("span", "ll-mid", "Live")); when(li); } // what doesn't fit is left out whole, from the end
+      l.textContent = ""; add(l, on ? el("b", "", "Playing") : el("span", "", m.seconds ? long(m.seconds) : "Live"), el("span", "ll-mid ll-when"), FROM1[m.type] ? el("span", "ll-mid", FROM1[m.type]) : null, temp ? el("span", "ll-mid", "once") : null, by ? el("span", "ll-mid", by) : null); if (on && !m.seconds) l.children[1].before(el("span", "ll-mid", "Live")); when(li); // what doesn't fit is left out whole, from the end
       [["play", "Play now"], ["next", "Play next"], ["tmp", temp ? "Keep on the list" : "Play once, then remove"], ["delete", "Remove"]].forEach(function (x) { var b = one(".qbtn-" + x[0], li); if (b) { b.title = x[1]; b.setAttribute("aria-label", x[1]); } });
     }
     // only rows that changed are looked at again: a playlist can be thousands long
@@ -2841,17 +2891,19 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function told(own1) { if (!rowsSeen) return; var l = rowsSeen.takeRecords(); if (!own1) { if (l.length) later(l); } else { total = null; soon1(); } } // own1: what changed since the last time was put in and dressed here, so nobody has to look at it again
     function tidy() { dueBy = 0;
       var on = one("#queue > .queue_active"), m = on && $(on).data("media");
-      if (stacked) reckon(); fresh.splice(0).forEach(function (li) { li.llNew = false; dress(li); }); inSight();
+      reckon(); fresh.splice(0).forEach(function (li) { li.llNew = false; dress(li); }); inSight();
       ground.light(); heading(); if (S.LISTS) saved.marks();
       if (on && on !== shownAt) { shownAt = on; toActive(); }
       who.textContent = m ? [($(on).attr("title") || "").replace(/^Added by: /, "Added by "), m.seconds ? long(m.seconds) : ""].filter(Boolean).join(" \u00B7 ") : "";
     }
+    var noneB = add(el("div", "ll-none"), el("i", "ll-cat"), add(el("div"), el("strong", "", "Nothing is queued"), el("p", "", "Paste a link above, or add from your lists."))); noneB.hidden = true;
+    function none1() { var q = id("queue"), no = !!q && !q.children.length; if (!q || !q.parentNode) return; if (noneB.parentNode !== q.parentNode) q.after(noneB); one("p", noneB).hidden = !can("playlistadd"); noneB.hidden = !no; q.hidden = no; body.classList.toggle("ll-noqueue", no); }
     function toActive() { var q = id("queue"), on = one("#queue > .queue_active"); if (on && (on.offsetTop < q.scrollTop || on.offsetTop > q.scrollTop + q.clientHeight - 160)) q.scrollTop = on.offsetTop - 8; }
 
     /* ----- Up Next and Chat ----- */
     [["next", "Up Next", "next"], ["chat", "Chat", "chat"]].forEach(function (v) { var b = tabs[v[0]] = button("ll-tab", "", function () { show(v[0]); }); b.setAttribute("role", "tab"); add(b, ic(v[2]), el("span", "", v[1])); tabBar.append(b); });
     tabBar.setAttribute("role", "tablist"); tabBar.setAttribute("aria-label", "Sections");
-    function keep1() { store("panel", panel); }
+    function keep1() { store("panel", $.extend({}, panel, { surface: null })); } // null: "surface" is kept by itself
     function show(v) {
       if (!tabs[v]) v = stacked ? "chat" : "next"; if (stacked && v === "next") { inSight(); toActive(); return heading(); } // it is there already
       if (stacked) panel.low = v; else panel.tab = v; keep1(); body.setAttribute("data-ll-tab", v); inSight();
@@ -2869,26 +2921,27 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       var q = id("queue"), c1 = crowd(), here = c1.all, names = id("userlist"), rest = c1.rest ? (here > c1.rest ? "and " : "") + c1.rest + " without a name" : "";
       if (names) { if (rest) names.setAttribute("data-ll-rest", rest); else names.removeAttribute("data-ll-rest"); } if (hereB && hereB.isConnected) one("em", hereB).textContent = here; // the list itself is CyTube's, which goes through everything in it: the words come from the stylesheet
       if (!total) { total = [0, 0]; if (q) [].forEach.call(q.children, function (li) { var m = $(li).data("media"); if (m) { total[0]++; total[1] += m.seconds || 0; } }); }
-      var x = extra[cur()]; if (stacked) {
-        h2.textContent = "Up Next"; sub.textContent = ""; if (total[0]) add(sub, el("span", "", total[0].toLocaleString("en")), total[1] ? el("span", "ll-mid", long(total[1])) : null); sub.title = total[0] ? count(total[0], "video") : ""; shufB.hidden = !canSee("#shuffleplaylist"); clearB.hidden = !canSee("#clearplaylist");
-        newPollB.hidden = !canSee("#newpollbtn"); emoteB.hidden = !canSee("#emotelistbtn"); lowH.textContent = ""; lowH.hidden = !(x && x.inside && x.inside()); if (!lowH.hidden) add(lowH, el("strong", "", x.title()), el("small", "", x.sub()));
-      } else h2.textContent = x ? x.title() : panel.tab === "chat" ? "Chat" : "Up Next"; if (!stacked) sub.textContent = x ? x.sub() : panel.tab === "chat" ? here + (here === 1 ? " person here" : " people here") : total[0] ? count(total[0], "video") + (total[1] ? " \u00B7 " + long(total[1]) : "") : "";
+      var x = extra[cur()], next1 = stacked || panel.tab === "next", in1 = !!(x && x.inside && x.inside()); sub.textContent = ""; sub.title = ""; sub.removeAttribute("data-none"); none1();
+      if (next1) { if (total[0]) add(sub, el("span", "", stacked ? total[0].toLocaleString("en") : count(total[0], "video")), total[1] ? el("span", "ll-mid", long(total[1])) : null); else sub.setAttribute("data-none", "0 videos"); if (stacked && total[0]) sub.title = count(total[0], "video"); }
+      else sub.textContent = x ? x.sub() : here + (here === 1 ? " person here" : " people here");
+      h2.textContent = stacked ? "Up Next" : next1 || !x ? "" : x.title(); h2.hidden = !h2.textContent; moreQ.hidden = !next1; subB.hidden = !(next1 || in1 || !x && !beside()); subB.classList.toggle("ll-in1", in1 && !stacked); // the names and how many there are stand under the video, where there is room for that
+      newPollB.hidden = !canSee("#newpollbtn"); emoteB.hidden = !canSee("#emotelistbtn"); lowH.textContent = ""; lowH.hidden = !(stacked && in1); if (!lowH.hidden) add(lowH, el("strong", "", x.title()), el("small", "", x.sub()));
       boxes(); form.hidden = !can("playlistadd"); if (form.hidden && text.value) clear();
       // a poll shows only while it is open, the notice only if the settings ask for it
       var poll = one("#pollwrap .well.active"), making = one("#pollwrap .poll-menu"), h3 = poll && one("h3", poll), motd = id("motd"), says = motd && (motd.textContent.trim() || one("img, iframe, video", motd));
-      var hung = band(poll, making, here); if (!poll) pollUp = false; if (stacked && !cards.poll.open) { cards.poll.open = true; cards.poll.box.classList.remove("ll-shut"); cards.poll.fold.setAttribute("aria-expanded", true); }
-      cards.poll.box.hidden = !making && (!poll || stacked && (hung || !pollUp)); cards.poll.small.textContent = cards.poll.open || !h3 ? "" : h3.textContent; body.classList.toggle("ll-newpoll", !!making); if (making && !cards.poll.open) fold("poll", true);
+      var hung = band(poll, making, here); if (!poll) pollUp = false; if (beside() && !cards.poll.open) { cards.poll.open = true; cards.poll.box.classList.remove("ll-shut"); cards.poll.fold.setAttribute("aria-expanded", true); }
+      cards.poll.box.hidden = !making && (!poll || beside() && (hung || !pollUp)); cards.poll.small.textContent = cards.poll.open || !h3 ? "" : h3.textContent; body.classList.toggle("ll-newpoll", !!making); cards.poll.fold.disabled = !!making; /* the form for a new poll stays until it is sent or cancelled: no "Hide" that does nothing */ if (making && !cards.poll.open) fold("poll", true);
       cards.notice.box.hidden = !S.SHOW_NOTICE || !says; cards.notice.small.textContent = cards.notice.open || !says ? "" : motd.textContent.trim();
     }
-    /* ----- under the video, in Stack: the poll with wide buttons and the people, if there is room; if not, two small buttons. Words are never cut: a poll that doesn't fit whole goes behind its small button ----- */
+    /* ----- under the video, where the column is beside it: the poll with wide buttons and the people, if there is room; if not, two small buttons. Words are never cut: a poll that doesn't fit whole goes behind its small button ----- */
     var pollUp = false, bandP = el("div", "ll-bandpoll"), ppl = el("div", "ll-ppl"), roomB = add(el("div", "ll-bandroom"), bandP, ppl), pollT = el("span"), hereT = el("span"), faces = el("span", "ll-faces1"), bandSig = "";
-    var pollB = add(button("ll-pill", "", function () { pollUp = !pollUp; if (pollUp) open(true); heading(); if (pollUp) { var f = one("#pollwrap .option button:not([disabled])"); if (f && keys) f.focus(); } }), el("i", "ll-spot"), pollT), hereB1 = add(button("ll-pill", "", function () { open(true); show("chat"); }), faces, hereT), twoB = add(el("div", "ll-bandtwo"), pollB, hereB1);
+    var pollB = add(button("ll-pill", "", function () { pollUp = !pollUp; if (pollUp) { open(true); if (!stacked) show("next"); } heading(); if (pollUp) { var f = one("#pollwrap .option button:not([disabled])"); if (f && keys) f.focus(); } }), el("i", "ll-spot"), pollT), hereB1 = add(button("ll-pill", "", function () { open(true); show("chat"); }), faces, hereT), twoB = add(el("div", "ll-bandtwo"), pollB, hereB1);
     var hereB2 = button("ll-text", "", function () { open(true); show("chat"); });
     function face1(n) { var h = 0, f; for (var i = 0; i < n.length; i++) h = (h * 31 + n.charCodeAt(i)) % 360; f = el("i", "ll-face1", (/[a-z0-9]/i.exec(n) || [n])[0].charAt(0).toUpperCase()); f.style.setProperty("--h", h); f.setAttribute("aria-hidden", "true"); return f; }
     function votes(poll) { return [].reduce.call(poll.querySelectorAll(".option > button"), function (s, b) { return s + parseInt(b.textContent, 10); }, 0); } // not a number: this room hides them until the poll is over
     function hang(into) { var w = id("pollwrap"); if (w && w.parentNode !== into) into.append(w); }
     function band(poll, making, here) { // is the poll under the video?
-      if (!stacked) { bandSig = ""; hang(cards.poll.body); return false; }
+      if (!beside()) { bandSig = ""; hang(cards.poll.body); return false; }
       var h = deck.clientHeight, w = deck.clientWidth, names = people(), big, fits, sig; if (!h || !w || body.classList.contains("ll-wheel-on")) return bandP.contains(id("pollwrap")); // out of sight: it is measured when it is back
       sig = [h, w, deck.firstChild.textContent, poll ? poll.textContent : "", !!making, here, names.join(), panel.tv].join("|"); if (sig === bandSig) return bandP.contains(id("pollwrap")); bandSig = sig;
       var u = (parseFloat(getComputedStyle(root).fontSize) || 16) / 16; big = h >= 140 * u && w >= 700 * u || h >= 220 * u; /* with larger text everything needs more room */ function wide(on) { big = on; deck.classList.toggle("ll-wide", big); deck.classList.toggle("ll-tall", big && w < 700 * u); ppl.hidden = !big; hereB1.hidden = big; } wide(big);
@@ -2928,12 +2981,12 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function head(t) { pop.append(el("h3", "", t)); }
       function title(t) { pop.append(add(button("ll-row ll-back", "", function () { menu("main"); }), ic("back"), el("strong", "", t))); }
       if (typeof p === "function") p(line, head); else if (p === "main") mainMenu(line, head); else if (p === "list") { title("Up Next"); listMenu(line); } else if (p === "look") lookMenu(head); else { title(account()); siteMenu(line); }
-      if (b && b.closest(".ll-lists, #queue")) { var r1 = b.getBoundingClientRect(), t1 = pop.offsetTop, h1 = pop.offsetHeight /* it is still growing: its box is smaller for now */, under = r1.bottom + 4, over = r1.top - 4 - h1; pop.style.top = Math.max(t1, under + h1 <= window.innerHeight - 8 ? under : over >= t1 ? over : window.innerHeight - h1 - 8) + "px"; } // right below its button, or above it, and all of it in sight
+      if (b && b.closest(".ll-lists, #queue, .ll-stay, .ll-subrow")) { var r1 = b.getBoundingClientRect(), t1 = b.closest(".ll-stay, .ll-subrow") ? 8 : pop.offsetTop, h1 = pop.offsetHeight /* it is still growing: its box is smaller for now */, under = r1.bottom + 4, over = r1.top - 4 - h1; pop.style.top = Math.max(t1, under + h1 <= window.innerHeight - 8 ? under : over >= t1 ? over : window.innerHeight - h1 - 8) + "px"; } // right below its button, or above it, and all of it in sight
       var f = one("button:not([disabled])", pop); if (f && keys) f.focus({ preventScroll: true });
     }
-    pop.addEventListener("keydown", function (e) { if (!/^Arrow(Up|Down)$/.test(e.key) || e.target.tagName === "INPUT") return; e.preventDefault(); var all = [].slice.call(pop.querySelectorAll("button:not([disabled])")), i = all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1); all[(i + all.length) % all.length].focus(); });
+    pop.addEventListener("keydown", function (e) { if (!/^Arrow(Up|Down)$/.test(e.key) || e.target.tagName === "INPUT") return; e.preventDefault(); var all = [].filter.call(pop.querySelectorAll("button:not([disabled])"), function (b) { return b.offsetParent; }), i = all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1); all[(i + all.length) % all.length].focus(); });
     function mainMenu(line, head) {
-      var g = el("div", "ll-seg"); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "Wheel sound, on your screen"); head("Wheel sound, on your screen");
+      var g = el("div", "ll-seg"); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "Wheel sound"); head("Wheel sound");
       [].forEach.call(wheel.box.querySelectorAll(".ll-vol [data-is]"), function (r) { var b = button("", r.textContent, function () { r.click(); sync(); }); b.setAttribute("role", "radio"); live.push(function () { flip(b, r.dataset.is === (prefs.sound ? prefs.volume : "off")); }); live[live.length - 1](); g.append(b); }); pop.append(g); line();
       add(pop, hereB = row("Who\u2019s Here", function () { shut(); show("chat"); }, { end: String(crowd().all) }), canSee("#emotelistbtn") ? row("Emotes\u2026", act("#emotelistbtn")) : null, row("Up Next", function () { menu("list"); }, { go: 1 }), canSee("#newpollbtn") ? row("New Poll\u2026", newPoll) : null); line();
       add(pop, row("Larger Text for TV", function () { panel.tv = !panel.tv; keep1(); tv(); sync(); settle(); setTimeout(toActive, 50); }, { role: "menuitemcheckbox", on: function () { return panel.tv; }, sw: 1 }), can("playlistadd") ? onceRow("Videos Default to Temporary", "Added videos leave Up Next after they play") : null, row("Reload the Video", act("#mediarefresh")), row("Hide the Panel", function () { shut(); open(false); })); line();
@@ -2950,23 +3003,57 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       add(pop, row("Channel Library\u2026", function () { shut(); drawer("searchcontrol", "Channel library"); }), canSee("#showcustomembed") ? row("Embed a Frame\u2026", function () { shut(); drawer("customembed", "Embed a frame"); }) : null, canSee("#showplaylistmanager") ? row("CyTube Playlists\u2026", function () { shut(); drawer("playlistmanager", "CyTube playlists"); }) : null);
       if (canSee("#clearplaylist")) { line(); pop.append(row("Clear Up Next\u2026", act("#clearplaylist"), { danger: 1 })); }
     }
+    /* What changes often is on top: the mode, and what is over the video. The rest is a line each that shows what is set, and folds open in place, one at a time.
+       Whoever may not switch something for the room doesn't see it; without any of it, there are only the settings of one's own screen, unfolded */
     function lookMenu(head) {
-      var okM = may("WHO_CAN_SWITCH_MODES"), okO = may("WHO_CAN_SWITCH_OVERLAYS");
-      head("Layout, on your screen");
-      [["stack", "Two cards", "Up Next on top, and Lists, Station or Chat below it"], ["tabs", "Tabs", "One of them at a time"]].forEach(function (x) { pop.append(row(x[1], function () { panel.layout = x[0]; keep1(); lay(); sync(); }, { role: "menuitemradio", on: function () { return panel.layout === x[0]; }, small: function () { return x[0] === "stack" && panel.layout === "stack" && small.matches ? "This window is too small for it, so it has tabs for now" : x[2]; } })); });
-      head("Mode, for the whole room");
-      [""].concat(Object.keys(S.MODES)).forEach(function (k) {
-        var w = el("i", "ll-swatch" + (k ? " ll-mode-" + k : "")), m = S.MODES[k]; if (k) w.style.backgroundImage = m.pictures && m.pictures.backdrop ? "url(" + JSON.stringify(m.pictures.backdrop) + ")" : "var(--art-backdrop)"; else if (ground.picture()) w.style.backgroundImage = "url(\"" + ground.picture() + "\")";
-        pop.append(row(k ? m.name : "Everyday", function () { switchLook("mode", k); }, { role: "menuitemradio", on: function () { return look.mode === k; }, lead: w, off: !okM }));
-      });
-      if (may("WHO_CAN_SWITCH_BACKGROUND")) { head("Background, for the whole room"); colours("ground"); head("Accent, for the whole room"); colours("accent"); }
-      overMenu(head, okO);
-      head("The wheel, on your screen"); [].forEach.call(wheel.box.querySelectorAll(".ll-faces [data-is]"), function (r) { pop.append(row(r.textContent, function () { r.click(); sync(); }, { role: "menuitemradio", on: function () { return prefs.face === r.dataset.is; } })); });
-      if (!okM || !okO) pop.append(el("p", "", !named() ? "Type a guest name in Chat to switch what the room shares." : !okM && !okO ? "Only moderators can switch modes and pictures." : okM ? "Only moderators can switch pictures over the video." : "Only moderators can switch modes."));
+      var okM = may("WHO_CAN_SWITCH_MODES"), okO = may("WHO_CAN_SWITCH_OVERLAYS"), okC = may("WHO_CAN_SWITCH_BACKGROUND"), folds = [], LAYOUTS = [["stack", "Two cards"], ["tabs", "Tabs"]];
+      function named1(set, k) { return (set.filter(function (x) { return x[0] === k; })[0] || ["", ""])[1]; }
+      function seg(label, set, now, go) { // one of a few, side by side
+        var g = el("div", "ll-seg"); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label);
+        set.forEach(function (x) { var b = button("", x[1], function () { go(x[0]); sync(); }); b.setAttribute("role", "radio"); function mark() { flip(b, now() === x[0]); } mark(); live.push(mark); g.append(b); }); pop.append(g);
+      }
+      function own() {
+        head("Layout"); seg("Layout", LAYOUTS, function () { return panel.layout; }, function (k) { panel.layout = k; keep1(); lay(); });
+        var say = el("p", "", "This window is too small for two cards, so it has tabs for now."); function mark() { say.hidden = !(panel.layout === "stack" && small.matches); } mark(); live.push(mark); pop.append(say);
+        head("Column"); seg("Column", SURFACES, function () { return panel.surface; }, function (k) { panel.surface = k; store("surface", k); surface(); });
+      }
+      function fold1(label, now, fill) { // now: puts what is set into the end of the line
+        var b = row(label, function () { var on = box.hidden; folds.forEach(function (f) { f(false); }); if (on) turn(true); }, { go: 1, end: " " }), box = el("div"), end = one("em", b), from;
+        function turn(on) {
+          if (!on && mix && box.contains(mix)) { mix.remove(); mix = null; ground.attempt(""); accent.attempt(""); sync(); } box.hidden = !on; b.setAttribute("aria-expanded", on); if (!on) return;
+          var p = pop.getBoundingClientRect(), under = box.getBoundingClientRect().bottom + 8 - p.bottom; if (under > 0) pop.scrollTop += Math.min(under, b.getBoundingClientRect().top - p.top); // a full menu scrolls: what opened comes into sight
+        }
+        function mark() { now(end); } mark(); live.push(mark); b.classList.add("ll-opens"); pop.append(b); from = pop.childNodes.length; fill(); box.append.apply(box, [].slice.call(pop.childNodes, from)); pop.append(box); folds.push(turn); turn(false);
+      }
+      if (!okM && !okO && !okC) own();
+      else {
+        if (okM) {
+          var keys1 = [""].concat(Object.keys(S.MODES)), tiles = el("div", "ll-tiles" + (keys1.length > 4 ? " ll-tiles3" : "")); head("Mode, for the whole room"); // up to four are large, two in a row; more are smaller, three in a row; past six they scroll in a place of their own
+          tiles.setAttribute("role", "group"); tiles.setAttribute("aria-label", "Mode, for the whole room");
+          keys1.forEach(function (k) {
+            var w = el("i", "ll-swatch" + (k ? " ll-mode-" + k : "")), m = S.MODES[k]; if (k) w.style.backgroundImage = m.pictures && m.pictures.backdrop ? "url(" + JSON.stringify(m.pictures.backdrop) + ")" : "var(--art-backdrop)"; else if (ground.picture()) w.style.backgroundImage = "url(\"" + ground.picture() + "\")";
+            tiles.append(row(k ? m.name : "Everyday", function () { switchLook("mode", k); }, { role: "menuitemradio", on: function () { return look.mode === k; }, lead: w }));
+          }); pop.append(tiles);
+          if (keys1.length > 6) { // two rows, and the upper part of the third shows that there are more
+            tiles.classList.add("ll-tiles-more"); var t1 = tiles.children, on1 = one("[aria-checked=true]", tiles), fit1 = function () { if (tiles.offsetHeight) tiles.style.maxHeight = Math.round(t1[6].offsetTop - t1[0].offsetTop + t1[6].firstChild.offsetHeight * 0.6) + "px"; }; fit1(); live.push(fit1);
+            if (on1) tiles.scrollTop = on1.offsetTop - t1[0].offsetTop - (tiles.clientHeight - on1.offsetHeight) / 2; // the one that is on is in sight
+          }
+        }
+        if (okO) overMenu(head); if (okM || okO) pop.append(el("hr", "ll-rule"));
+        if (okC) fold1("Room colours", dots, function () { head("Background"); colours("ground"); head("Accent"); colours("accent"); });
+        if (okO) fold1("The wheel", function (e) { e.textContent = wface.nameOf(wface.now()); }, function () { head("Look of the wheel, for the whole room"); seg("Look of the wheel, for the whole room", Object.keys(FACES).map(function (k) { return [k, FACES[k].name]; }), wface.now, function (k) { switchLook("face", k); }); });
+        fold1("Your screen", function (e) { e.textContent = named1(LAYOUTS, panel.layout) + ", " + named1(SURFACES, panel.surface); }, own);
+      }
+      if (!named() && Math.min(need("WHO_CAN_SWITCH_MODES"), need("WHO_CAN_SWITCH_OVERLAYS")) <= 0) pop.append(el("p", "", "Type a guest name in Chat to switch what the room shares.")); // only where a name is all it takes
+      function dots(e) { // the two colours, as dots
+        var g = ground.now(), a = el("i"), z = el("i"); e.textContent = ""; e.className = "ll-duo"; e.append(a, z); z.style.background = accent.code(accent.now());
+        if (g === "tint") { if (ground.picture()) a.style.backgroundImage = "url(\"" + ground.picture() + "\")"; else a.style.background = "linear-gradient(135deg, #b8574a, #6a4a8c 50%, #2f7fa0)"; } else a.style.background = g === "black" ? "#000" : g === "matte" ? "#46464b" : lighter(ground.rgb(ground.code(g)));
+      }
     }
+    function lighter(c) { return ground.css(ground.step(c.map(function (v) { return Math.min(255, v * 2); }), 255, 0.06)); } // lighter than the room, or the dots could not be told apart
     /* The three in their seats: Off, Still or Moving, and whether they sit in the middle. Four pictures of OVERLAYS behind two choices. "Centred" is remembered
        while they are off, and can be switched then as well: the next one comes there. A picture the channel has added itself is a switch of its own below them */
-    function overMenu(head, okO) {
+    function overMenu(head) { // only for those who may
       var O = S.OVERLAYS, four = /^(show|move)(mid)?$/, kinds = [["show", "Still"], ["move", "Moving"]].filter(function (x) { return has(O, x[0]) || has(O, x[0] + "mid"); });
       function kind1() { return four.test(look.over) ? look.over.slice(0, 4) : ""; }
       function mid1() { return middle; }
@@ -2974,24 +3061,23 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function trouble(k) { return lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : ""; }
       function press1(k) { if (!k && moving.leaving()) moving.skip(); else if (look.over !== k) switchLook("over", k); }
       if (kinds.length) {
-        head("MST3K over the video, for the whole room"); var g = el("div", "ll-seg ll-overseg"), say = el("p"), midB; g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "MST3K over the video, for the whole room");
-        [["", "Off"]].concat(kinds).forEach(function (x) { var b = button("", x[1], function () { press1(key1(x[0], mid1())); }); b.setAttribute("role", "radio"); b.dataset.over = x[0] || "off"; b.disabled = !okO; function mark() { flip(b, x[0] ? kind1() === x[0] : !kind1()); } mark(); live.push(mark); g.append(b); });
+        head("Over the video, for the whole room"); var g = el("div", "ll-seg ll-overseg"), say = el("p"), midB; g.append(el("span", "", "MST3K")); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "MST3K over the video, for the whole room");
+        [["", "Off"]].concat(kinds).forEach(function (x) { var b = button("", x[1], function () { press1(key1(x[0], mid1())); }); b.setAttribute("role", "radio"); b.dataset.over = x[0] || "off"; function mark() { flip(b, x[0] ? kind1() === x[0] : !kind1()); } mark(); live.push(mark); g.append(b); });
         midB = row("Centred", function () { var k = kind1(); if (k) press1(key1(k, !mid1())); else { store("middle", middle = !middle); sync(); } }, { role: "menuitemcheckbox", on: mid1, sw: 1, small: function () { return kind1() ? "Off: they sit at the right" : mid1() ? "Next time, they sit in the middle" : "Next time, they sit at the right"; } }); midB.dataset.over = "middle";
-        function rest1() { midB.disabled = !okO || !kind1() && !kinds.some(function (x) { return has(O, x[0] + "mid"); }); say.textContent = trouble(look.over); say.hidden = !say.textContent || !kind1(); } rest1(); live.push(rest1); add(pop, g, say, midB);
+        function rest1() { midB.disabled = !kind1() && !kinds.some(function (x) { return has(O, x[0] + "mid"); }); say.textContent = trouble(look.over); say.hidden = !say.textContent || !kind1(); } rest1(); live.push(rest1); add(pop, g, say, midB);
       }
-      var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; head("Over the video, for the whole room");
-      more1.forEach(function (k) { pop.append(row(O[k].name, function () { press1(look.over === k ? "" : k); }, { role: "menuitemcheckbox", on: function () { return look.over === k; }, sw: 1, off: !okO, small: function () { return trouble(k) || O[k].about || ""; } })); });
+      var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; if (!kinds.length) head("Over the video, for the whole room");
+      more1.forEach(function (k) { pop.append(row(O[k].name, function () { press1(look.over === k ? "" : k); }, { role: "menuitemcheckbox", on: function () { return look.over === k; }, sw: 1, small: function () { return trouble(k) || O[k].about || ""; } })); });
     }
     // the same dots for everybody who may switch it; the last one opens the sliders
     function colours(kind) {
       var A = shade(kind), room = kind === "ground", g = el("div", "ll-dots"), say = el("p"); g.setAttribute("role", "group"); g.setAttribute("aria-label", (room ? "Background" : "Accent") + ", for the whole room"); g.dataset.of = kind;
       function away() { if (mix) mix.remove(); mix = null; ground.attempt(""); accent.attempt(""); }
-      function light1(c) { return ground.css(ground.step(c.map(function (v) { return Math.min(255, v * 2); }), 255, 0.06)); } // lighter than the room, or the dots could not be told apart
       Object.keys(A.set).concat("own").forEach(function (k) {
         var d = el("i"), own = k === "own", b = add(button("ll-bg", "", function () { var was = mix && mix.of === kind; away(); if (!own) switchLook(kind, k); else if (!was) { mix = mixer(kind); g.after(mix); } sync(); }), d, el("span", "", own ? "Custom" : A.set[k].name)); b.setAttribute("role", "menuitemradio"); b.dataset.is = k;
         function mark() {
           var at = A.now(), mineOn = own ? !has(A.set, at) : at === k; flip(b, mineOn); if (own) b.setAttribute("aria-expanded", !!mix && mix.of === kind);
-          if (own) { d.className = mineOn ? "" : "ll-any"; d.style.background = !mineOn ? "" : room ? light1(ground.rgb(at)) : at; } else if (!room) d.style.background = A.code(k); else if (k === "tint") d.style.backgroundImage = ground.picture() ? "url(\"" + ground.picture() + "\")" : ""; else if (GROUNDS[k].colour) d.style.background = light1(ground.rgb(GROUNDS[k].colour));
+          if (own) { d.className = mineOn ? "" : "ll-any"; d.style.background = !mineOn ? "" : room ? lighter(ground.rgb(at)) : at; } else if (!room) d.style.background = A.code(k); else if (k === "tint") d.style.backgroundImage = ground.picture() ? "url(\"" + ground.picture() + "\")" : ""; else if (GROUNDS[k].colour) d.style.background = lighter(ground.rgb(GROUNDS[k].colour));
         } mark(); live.push(mark); g.append(b);
       });
       function tell() { var at = A.now(); say.textContent = look.mode ? S.MODES[look.mode].name + " brings its own colours. This is back when it ends." : room && at === "tint" && !ground.picture() && one("#queue > .queue_active") ? "This video has no preview picture, so Tint is showing Slate." : ""; say.hidden = !say.textContent; }
@@ -3043,6 +3129,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     ["pointermove", "pointerdown", "keydown"].forEach(function (n) { document.addEventListener(n, wake, { passive: true }); });
     document.addEventListener("keydown", function (e) { if (e.key !== "Escape" || e.defaultPrevented || wheel.isOpen() || one(".modal.in") || !body.classList.contains("ll")) return; if (!pop.hidden) { var f = from; shut(); if (f) f.focus(); } else if (panel.open && text.value) clear(); else if (!panel.open && !body.classList.contains("ll-full")) open(true); });
     function tv() { root.classList.toggle("ll-tv", panel.tv); }
+    function surface() { body.setAttribute("data-ll-surface", panel.surface); } // what the column is made of, each person's own choice: theme.css
 
     /* ----- saved lists ----- */
     var extra = {}, feed = el("div", "ll-feed"); feed.hidden = true;
@@ -3159,7 +3246,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026",
         "off.ask": "Stop adding new videos from this {site} folder?", "off.stay": "The list and its videos will stay.", "row": "{site} \u00B7 {videos}",
         "need.title": "{site} folders need an add-on", "need.text": "Install and turn on CyTube GoFile Pro in Tampermonkey, then reload this page.", "need.old": "CyTube GoFile Pro needs an update. Update it in Tampermonkey, then reload this page.", "need.go": "Get the add-on", "one": "One folder is already being added.",
-        "new.link": "No video link found. To add a {site} folder, press \u201CCancel\u201D, then \u201CAdd a {site} folder\u2026\u201D.", "stray": "The list for this {site} folder is gone."
+        "new.link": "No video link found. To add a {site} folder, select Cancel, then +, then {site} folder.", "stray": "The list for this {site} folder is gone."
       };
       function fw(t, o) { return t.replace(/\{(\w+)\}/g, function (all, k) { return k === "site" ? o && o.site || SITE : o && has(o, k) ? o[k] : all; }); }
       function say2(k, o) { return fw(FW[k], o); }
@@ -3242,7 +3329,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       }
       function freeName(t) { // a name that a new list can have, as near to this one as possible
         function cut(n) { var x = t.slice(0, n); if (t.length > n && /\S\s+\S*$/.test(x) && !/\s/.test(t.charAt(n))) x = x.replace(/\s+\S*$/, ""); return x.replace(/[\ud800-\udbff]$/, "").trim(); }
-        function had(n) { return lists.names().some(function (x) { return same(x, n); }); } var n = cut(80), i = 2; if (n === "__proto__") n = t = "proto"; if (!n) n = t = "From " + SITE; while (had(n)) { n = cut(79 - String(i).length) + " " + i; i++; } return n;
+        function had(n) { return lists.names().some(function (x) { return same(x, n); }); } var n = cut(80), i = 2; if (n === "__proto__") n = t = "proto"; if (!n) n = t = "Unnamed " + SITE + " folder"; while (had(n)) { n = cut(79 - String(i).length) + " " + i; i++; } return n;
       }
       function newOnline() { // a new list with the folder's name, or the nearest one that is free
         box1("new", null, function (r, off) {
@@ -3300,8 +3387,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           row("Delete the group\u2026", function () { shut(); card1("Delete the group \u201C" + f.name + "\u201D?", f.lists.length ? "Deleting the group won\u2019t delete its " + (f.lists.length === 1 ? "list. It\u2019ll" : count(f.lists.length, "list") + ". They\u2019ll") + " be outside any group." : "There is no list in it.", { go: "Delete the group", danger: 1, run: function () { return foldered(function () { return lists.dropFolder(f.id); }, "", function () {}); } }); }, { danger: 1 }));
       }; }
       function folderRow(f) {
-        var on = !!unfolded[f.id], n = f.lists.reduce(function (s, x) { return s + lists.live(x).length; }, 0), m = button("ll-btn", "", function () { menu(folderMenu(f), m); }, "Choose its lists, rename or delete " + f.name), b = button("ll-name", "", function () { unfolded[f.id] = !on; body1(); var h = one(".ll-folder[data-is=\"" + CSS.escape(f.id) + "\"] .ll-name", part); if (h) h.focus({ preventScroll: true }); }), tile = el("span", "ll-ftile"), pic = null, r, g;
-        f.lists.some(function (x) { return pic = lists.items(x).filter(function (y) { return ground.preview(y); })[0]; }); if (pic) tile.append(picture({ type: pic.type, id: pic.id, title: pic.id })); tile.append(ic("folder")); m.append(ic("more")); m.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", on);
+        var on = !!unfolded[f.id], n = f.lists.reduce(function (s, x) { return s + lists.live(x).length; }, 0), m = button("ll-btn", "", function () { menu(folderMenu(f), m); }, "Choose its lists, rename or delete " + f.name), b = button("ll-name", "", function () { unfolded[f.id] = !on; body1(); var h = one(".ll-folder[data-is=\"" + CSS.escape(f.id) + "\"] .ll-name", part); if (h) h.focus({ preventScroll: true }); }), tile = el("span", "ll-stack ll-gstack"), r, g; // a stack of three pictures from its lists
+        f.lists.reduce(function (o, x) { return o.concat(lists.items(x).filter(function (y) { return ground.preview(y); }).slice(0, 2)); }, []).slice(0, 3).forEach(function (y) { tile.append(picture({ type: y.type, id: y.id, title: y.id })); }); if (!tile.firstChild) tile.append(el("span", "ll-art")); while (tile.children.length < 3) tile.append(tile.lastChild.cloneNode(true)); m.append(ic("more")); m.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", on); b.title = f.name; // the row has one line for the name: all of it shows when pointed at
         r = add(el("div", "ll-saved ll-folder" + (on ? " ll-on" : "")), tile, add(b, el("strong", "", f.name), el("small", "", count(f.lists.length, "list") + " \u00B7 " + videos(n))), on ? add(el("span", "ll-pair"), m) : null); r.dataset.is = f.id; part.append(r); if (!on) return;
         g = el("div", "ll-infold"); f.lists.forEach(function (x) { g.append(listRow(x)); }); if (!f.lists.length) add(g, el("p", "ll-hint", "Nothing in it yet."), button("ll-pill", "Choose its lists\u2026", function () { chooseLists(f); })); part.append(g);
       }
@@ -3309,9 +3396,9 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         var s = el("small", "", all.length ? "" : t); if (!all.length) return s; s.className = "ll-linked"; s.append(ic("cloud")); t.split(" \u00B7 ").forEach(function (x, i, a) { add(s, el("span", /^\d/.test(x) ? "ll-one" : "", x + (i < a.length - 1 ? " \u00B7" : "")), " "); }); return s; // it breaks between these, not inside
       }
       function listRow(n, where2) {
-        var all = lists.items(n), live1 = lists.live(n), a = el("span", "ll-stack"), l = length(live1, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; }), go1 = null;
-        all.filter(function (m) { return ground.preview(m); }).slice(0, 3).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
-        var from2 = lists.sources(n); add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + (from2.length ? say2("row", { site: from2[0].site, videos: sum2(all, live1, "") }) : sum2(all, live1, l)), from2)); if (lists.allowed() && live1.length) { go1 = button("ll-pill", "Add\u2026", function () { menu(function (line, head) { addPage(n, live1, line, head); }, go1); }, "Add videos from " + n); go1.setAttribute("aria-haspopup", "menu"); } return add(el("div", "ll-saved"), a, b, go1);
+        var all = lists.items(n), live1 = lists.live(n), a = el("span", "ll-stack"), r, l = length(live1, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; }), go1 = null;
+        all.filter(function (m) { return ground.preview(m); }).slice(0, 1).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
+        var from2 = lists.sources(n); b.title = n; add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + (from2.length ? say2("row", { site: from2[0].site, videos: sum2(all, live1, "") }) : sum2(all, live1, l)), from2)); if (lists.allowed() && live1.length) { go1 = add(button("ll-btn ll-rowadd", "", function () { menu(function (line, head) { addPage(n, live1, line, head); }, go1); }, "Add videos from " + n), ic("plus")); go1.setAttribute("aria-haspopup", "menu"); } r = add(el("div", "ll-saved"), a, b, go1); if (go1) r.classList.add("ll-adds"); return r;
       }
       /* ----- CyTube's own playlists, kept in a person's account. CyTube sends them when somebody comes in and after every change, so nothing here asks for them.
          Its server (src/channel/playlist.js) writes over a playlist of the same name without a word, and says nothing at all to somebody who may not add one ----- */
@@ -3348,13 +3435,17 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if (window.ResizeObserver) new ResizeObserver(function () { var c = addon.firstElementChild; if (c) room1(adding1 && c.offsetHeight > 160); }).observe(addon);
       // nothing here is built anew by itself while something in this tab is pressed. What came meanwhile is done once, after it
       var waits = bare(), pressed1 = pressing([box, stay], function () { var w = waits; waits = bare(); if (w.own) own1(); if (w.all) draw(); else if (w.rows) body1(); });
-      var btns = null; // the two cards: these buttons stay in sight above the lists. In a low card they go with them, or no list would be seen
-      function seat() { if (!btns) return; var in1 = !!lower && lower.classList.contains("ll-short"); if (btns.parentNode !== (in1 ? box : stay)) { if (in1) box.insertBefore(btns, said1 && said1.parentNode === box ? said1.nextSibling : box.firstChild); else { stay.textContent = ""; stay.append(btns); } } stay.hidden = in1; }
-      function stayBar(ready1) { // the two buttons that stay in sight, whatever is scrolled below them
-        stay.textContent = ""; if (ready1) stay.append(newB()); if (theirs()) stay.append(ownB()); stay.hidden = !stay.firstChild;
-      }
-      function newB() { return add(button("ll-pill", "", function () { newList(null); }), ic("plus"), el("span", "", "New list\u2026")); }
-      function ownB() { return button("ll-pill", "CyTube playlists" + (all1().length ? " (" + all1().length + ")" : ""), function () { openC = true; openL = ""; draw(); box.scrollTop = 0; }); }
+      /* The tools of the lists stand on a line that is there already: search, + and the dots. In the two cards that is the line of the three words (theme.css puts them there), in Tabs the line with the first heading.
+         They are made once and stay on the page while the lists are drawn anew, so the menu of one stays open and the cursor stays in the search field */
+      var seek = false, hint2 = "Search your lists", barH = el("p", "ll-sep"), plusB = add(button("ll-btn", "", function () { menu(newMenu, plusB); }, "New list, group or " + SITE + " folder"), ic("plus")), dotsB = add(button("ll-btn", "", function () { menu(restMenu, dotsB); }, "More for your lists"), ic("more")),
+        seekB = add(button("ll-btn", "", function () { seek1(!seek); }, hint2), ic("find")), bar = el("div", "ll-lbar"), seekF = finder(hint2), seekI = one("input", seekF);
+      [plusB, dotsB].forEach(function (b) { b.setAttribute("aria-haspopup", "menu"); }); add(bar, barH, add(el("div", "ll-tools"), seekB, plusB, dotsB), seekF); seek2(false);
+      function seek2(on) { seek = on; seekF.hidden = !on; seekB.setAttribute("aria-expanded", on); bar.classList.toggle("ll-seek", on); }
+      function seek1(on) { seek2(on); if (on) return seekI.focus(); if (words) { words = ""; draw(); } }
+      function barFor(on) { if (on) { if (seekI.value !== words) { seekI.value = words; seekI.nextSibling.hidden = !words; } if (words && !seek) seek2(true); if (bar.parentNode !== stay) stay.append(bar); } stay.hidden = !on; }
+      function newMenu() { add(pop, row("List", function () { shut(); newList(null); }, { lead: ic("lists"), small: "Empty, or from pasted links" }), row("Group", function () { shut(); newFolder(); }, { lead: ic("folder"), small: "Keeps lists together" }), row(SITE + " folder", function () { shut(); newOnline(); }, { lead: ic("cloud"), small: "Its videos become a list" })); }
+      function restMenu(line) { if (theirs()) { pop.append(row("CyTube playlists", function () { shut(); openC = true; openL = ""; draw(); box.scrollTop = 0; }, { lead: ic("lists"), end: String(all1().length || "") })); line(); } allPage(line); }
+      var heads2 = []; function onHead() { if (stacked) return; var at = heads2[0] && heads2[0][0], edge = box.getBoundingClientRect().top; heads2.forEach(function (x) { if (x[1] && x[1].getBoundingClientRect().bottom <= edge + 1) at = x[0]; }); barH.textContent = at || ""; } // in Tabs the first heading stands beside the tools and says which part one is in
 
       /* adding from a list */
       function mix1(all) { all = all.slice(); for (var i = all.length; i > 1;) { var k = Math.floor(Math.random() * i--), t = all[i]; all[i] = all[k]; all[k] = t; } return all; }
@@ -3389,7 +3480,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function finder(hint1) {
         var f = el("form", "ll-add"), i = el("input"), x = button("ll-wipe", "", function () { i.value = words = ""; body1(); i.focus(); }, "Clear"), t; i.type = "text"; i.placeholder = hint1; i.setAttribute("aria-label", hint1); i.autocomplete = "off"; i.spellcheck = false; i.value = words; x.append(ic("close")); x.hidden = !words;
         i.addEventListener("input", function () { words = i.value; x.hidden = !words; clearTimeout(t); t = setTimeout(body1, 120); }); f.addEventListener("submit", function (e) { e.preventDefault(); });
-        i.addEventListener("keydown", function (e) { if (e.key === "Escape" && words) { e.preventDefault(); e.stopPropagation(); x.click(); } }); return add(f, ic("find"), i, x);
+        i.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; if (words) { e.preventDefault(); e.stopPropagation(); x.click(); } else if (f === seekF) { e.preventDefault(); e.stopPropagation(); seek1(false); seekB.focus(); } }); return add(f, ic("find"), i, x);
       }
       function fits(t) { var w = low(words).split(/\s+/).filter(Boolean); t = low(t); return w.every(function (x) { return t.indexOf(x) >= 0; }); }
       var part = null;
@@ -3399,13 +3490,13 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           var all = lists.items(openL).map(function (m, i) { return [m, i]; }).filter(function (x) { return !w || fits(name1(x[0])); }); if (!all.length) return void part.append(el("p", "ll-hint", w ? "Nothing in this list for \u201C" + w + "\u201D." : "This list is empty."));
           further = grow(part, all, function (x) { return entry(x[0], "", picks1 ? x[1] : null); }); return;
         }
-        if (!w) lists.folders().forEach(folderRow);
-        var loose = lists.names().filter(function (n) { return w ? fits(n) : !lists.folderOf(n); }); if (!w && loose.length && lists.folders().length) part.append(el("p", "ll-sep", "Not in a group"));
+        heads2 = []; var groups1 = lists.folders().length, loose = lists.names().filter(function (n) { return w ? fits(n) : !lists.folderOf(n); }), h1; if (!w && groups1) { if (stacked) part.append(el("p", "ll-sep", "Groups")); heads2.push(["Groups"]); lists.folders().forEach(folderRow); }
+        if (!w && loose.length) { if (groups1) part.append(h1 = el("p", "ll-sep", "Lists")); heads2.push(["Lists", h1]); } onHead();
         loose.forEach(function (n) { var f = w && lists.folderOf(n); part.append(listRow(n, f ? f.name : "")); });
         if (w) { // and the videos in all of them
           var hits = [], got = {}; lists.names().forEach(function (n) { lists.items(n).forEach(function (m) { if (m.key && !got[m.key] && lists.title(m) && fits(lists.title(m))) { got[m.key] = 1; hits.push([m, n]); } }); });
           if (hits.length) further = grow(part, hits, function (x) { return entry(x[0], x[1]); }); else if (!part.firstChild) part.append(el("p", "ll-hint", "Nothing in your lists for \u201C" + w + "\u201D."));
-        } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Make one, or save the current queue as the first one."));
+        } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Select + to make one, or save the current queue as your first list."));
       }
       function connectForm() {
         var a = field("Address", { hide: true, hint: "https://script.google.com/macros/\u2026" }), d = field("Database id", { hide: true }), k = field("Key, if it has one", { hide: true }), f = el("form", "ll-join"), say = el("p", "ll-bad"), go = el("button", "ll-pill ll-main", "Connect"); go.type = "submit"; say.setAttribute("role", "alert");
@@ -3413,24 +3504,27 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         f.addEventListener("submit", function (e) { e.preventDefault(); say.textContent = lists.connect(a.box.value, d.box.value, k.box.value); });
         f.sync1 = function () { var s = lists.is(); go.disabled = s.busy === "read"; go.textContent = go.disabled ? "Connecting\u2026" : "Connect"; if (s.bad) say.textContent = s.bad; }; f.sync1(); return f;
       }
-      function draw() {
+      function draw() { // the field "Search in this list" is made anew with the rest: whoever is typing in it goes on where they were
+        var i = document.activeElement, on = i && i.closest && i.closest(".ll-add") && box.contains(i), at = on && [i.selectionStart, i.selectionEnd]; draw1(); if (!on || i.isConnected) return;
+        i = one(".ll-add input", box); if (i) { i.focus({ preventScroll: true }); i.setSelectionRange(at[0], at[1]); }
+      }
+      function draw1() {
         if (!seen("lists")) { dirty = true; return; } if (said1) { dirty = true; return; } if (pressed1()) { waits.all = true; return; } waits.all = false; // never under somebody's hands
         var s = lists.is(), old = one(".ll-join", box), now1 = !s.ready && (!s.connected || s.trying) ? "join" : !s.ready ? s.bad ? "bad" : "wait" : openL; dirty = false; if (openC && !theirs()) openC = false; if (openC) now1 = "/own"; heading();
         if (now1 === "join" && old && !!one(".ll-own", box) === theirs()) return old.sync1();
         var y = now1 === last1 ? box.scrollTop : 0; last1 = now1; box.textContent = ""; part = null; rows = []; further = null;
-        stay.hidden = true; if (btns) { btns.remove(); btns = null; } if (openC) return void add(box, add(el("div", "ll-ltop"), add(button("ll-up1", "", function () { openC = false; draw(); }), ic("back"), el("span", "", "All lists"))), ownPart(true));
+        if (openC || !s.ready || openL) barFor(false); if (openC) return void add(box, add(el("div", "ll-ltop"), add(button("ll-up1", "", function () { openC = false; draw(); }), ic("back"), el("span", "", "All lists"))), ownPart(true));
         if (now1 === "join") return void add(box, old || connectForm(), theirs() ? ownPart(false) : null);
-        if ((!openL || !s.ready) && !(stacked && s.ready)) stayBar(s.ready); if (!s.ready) return void add(box, el("p", "ll-hint", s.bad || "Getting your lists\u2026"), s.bad ? add(el("div", "ll-where ll-pad"), button("ll-pill ll-main", "Try again", function () { lists.pull().catch(function () {}); }), button("ll-pill", "Disconnect\u2026", leave)) : null);
-        if (openL && lists.names().indexOf(openL) < 0) { openL = ""; if (!stacked) stayBar(true); } if (!openL || picks1 && (picks1.of !== openL || picks1.sig !== lists.sig(openL))) picks1 = null; // changed by somebody meanwhile: the ticks would sit on other videos
-        var name = openL, all = name ? lists.items(name) : [], top = el("div", "ll-ltop"), more = button(name ? "ll-btn" : "ll-pill", name ? "" : "List settings\u2026", function () { menu(name ? listPage : allPage, more); }, name ? "Add links, move, rename or delete this list" : "Reload the lists, invite somebody, disconnect"); if (name) more.append(ic("more")); more.setAttribute("aria-haspopup", "menu"); whites = 0;
-        if (name) add(top, add(button("ll-up1", "", function () { openL = ""; words = ""; draw(); }), ic("back"), el("span", "", "All lists")), more); else if (stacked) { top.className = "ll-btns"; add(top, newB(), button("ll-pill", "New group\u2026", newFolder), add(button("ll-pill ll-across", "", newOnline), ic("cloud"), el("span", "", say2("btn"))), add(el("div", "ll-across ll-r3"), theirs() ? ownB() : null, finder("Search"))); } else add(top, finder("Search your lists")); if (!name && stacked) { btns = top; seat(); } else box.append(top);
+        if (!s.ready) return void add(box, el("p", "ll-hint", s.bad || "Getting your lists\u2026"), theirs() ? add(el("div", "ll-where ll-pad"), button("ll-pill", "CyTube playlists", function () { openC = true; openL = ""; draw(); box.scrollTop = 0; })) : null, s.bad ? add(el("div", "ll-where ll-pad"), button("ll-pill ll-main", "Try again", function () { lists.pull().catch(function () {}); }), button("ll-pill", "Disconnect\u2026", leave)) : null);
+        if (openL && lists.names().indexOf(openL) < 0) openL = ""; if (!openL) barFor(true); if (!openL || picks1 && (picks1.of !== openL || picks1.sig !== lists.sig(openL))) picks1 = null; // changed by somebody meanwhile: the ticks would sit on other videos
+        var name = openL, all = name ? lists.items(name) : [], more; whites = 0;
+        if (name) { more = add(button("ll-btn", "", function () { menu(listPage, more); }, "Add links, move, rename or delete this list"), ic("more")); more.setAttribute("aria-haspopup", "menu"); box.append(add(el("div", "ll-ltop"), add(button("ll-up1", "", function () { openL = ""; words = ""; draw(); }), ic("back"), el("span", "", "All lists")), more)); }
         if (s.bad) box.append(el("p", "ll-hint", "These are from earlier. " + s.bad));
         if (!name && s.ours === "newer") box.append(el("p", "ll-hint", "These groups were made by a newer version of the theme. Reload the page to see them."));
         if (!name) strays().forEach(function (x) { box.append(x); });
         if (name && !all.length) { rows = []; if (lists.sources(name).length) add(box, srcPart(name)[0]); box.append(emptyPart(name)); box.scrollTop = y; return; }
         if (picks1) add(box, cutBar(name), finder("Search in this list")); else if (name) { var src1 = srcPart(name); if (lists.allowed()) box.append(adding(name, lists.live(name))); else box.append(el("p", "ll-hint", "You can look, but only people allowed to add videos can use these here.")); src1.forEach(function (x) { box.append(x); }); box.append(finder("Search in this list")); }
         part = el("div", "ll-part"); box.append(part); body1(); box.scrollTop = y;
-        if (!name) add(box, add(el("div", "ll-where ll-pad"), stacked ? null : button("ll-pill", "New group\u2026", newFolder), !stacked ? button("ll-pill", say2("btn"), newOnline) : null, button("ll-pill", "Save the current queue as a list\u2026", saveAs), more));
       }
       var whites = 0; function white() { return whites++ ? "" : " ll-main"; } // one button in sight is white: the one that matters most, which is the first to ask
       function emptyPart(name) { // what somebody can do with a list that has nothing in it yet
@@ -3474,7 +3568,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         add(pop, row("Rename\u2026", function () { shut(); rename(); }), row("Replace with the current queue\u2026", function () { shut(); var was = lists.sig(name), q = mine1(); if (!q.urls.length) return toast("There is nothing in the queue to save."); card1("Replace \u201C" + name + "\u201D?", "It has " + videos(lists.items(name).length) + ". They go, and the " + n1(q.urls.length) + " in the current queue take their place." + left(q.no), { go: "Replace", danger: 1, run: function () { return put(name, was); } }); }));
         line(); pop.append(row("Delete\u2026", function () { shut(); removing(name); }, { danger: 1 }));
       }
-      box.addEventListener("scroll", function () { if (further) further(box); if (from && box.contains(from)) shut(); }, { passive: true });
+      box.addEventListener("scroll", function () { if (further) further(box); onHead(); if (from && box.contains(from)) shut(); }, { passive: true });
       function marks() { if (!onTab("lists") || !rows.length) return; here = lists.queued(); rows.forEach(function (f) { f(); }); }
       function linked1() { body.classList.toggle("ll-haslists", lists.is().connected); inSight(); }
       var soon; linked1(); lists.on(function (what) { linked1();
@@ -3485,27 +3579,28 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       // while videos go in, one line says so on every tab, with a way to stop
       var feedT = el("span"), feedB = el("i"), feedX = button("ll-pill", "Stop", function () { lists.cancel(); }); add(feed, feedB, feedT, feedX); feed.setAttribute("role", "status");
       function strip() { var p = lists.progress(); feed.hidden = !p || p.quiet || p.of < 2; if (feed.hidden) return; feedT.textContent = p.off ? "Waiting for CyTube to come back\u2026" : "Adding " + p.name + ": " + n1(p.at) + " of " + n1(p.of) + (p.secs > 5 ? " \u00B7 " + long(p.secs < 60 ? Math.ceil(p.secs / 5) * 5 : p.secs) + " left" : ""); feedB.style.width = 100 * p.at / p.of + "%"; }
-      return { box: box, stay: stay, addon: addon, seat: seat, before: before1, draw: function () { last1 = ""; draw(); }, inside: function () { return openC || !!openL; }, marks: marks, toList: toList, invited: invited, result: result, title: function () { return openC ? "CyTube Playlists" : openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (openC) return count(all1().length, "playlist"); if (!s.ready) return ""; if (openL) { var on = lists.live(openL); return sum2(lists.items(openL), on, length(on)); } return count(lists.names().length, "list"); },
+      return { box: box, stay: stay, addon: addon, before: before1, saveAs: function () { saveAs(); }, draw: function () { last1 = ""; draw(); }, inside: function () { return openC || !!openL; }, marks: marks, toList: toList, invited: invited, result: result, title: function () { return openC ? "CyTube Playlists" : openL || "Saved Lists"; }, sub: function () { var s = lists.is(); if (openC) return count(all1().length, "playlist"); if (!s.ready) return ""; if (openL) { var on = lists.live(openL); return sum2(lists.items(openL), on, length(on)); } return count(lists.names().length, "list"); },
         shown: function () { lists.fresh(); if (lists.is().ready) lists.library(); draw(); } };
     })();
 
     /* ----- put together ----- */
     add(two, wheelB, skipB); card("poll", "Poll", true); card("list"); card("notice", "Notice", true); card("chat");
-    var titleB = el("header", "ll-title"), heads1 = el("div", "ll-heads"), subB = el("div", "ll-subrow"), upper = el("section", "ll-upper"), lower = el("section", "ll-lower"), headB = el("div", "ll-head"), lowH = el("div", "ll-lowhead"), grip = el("div", "ll-grip"), stripB = null;
-    var shufB = button("ll-word", "Shuffle", act("#shuffleplaylist")), clearB = button("ll-word", "Clear\u2026", act("#clearplaylist")), newPollB = button("ll-pill", "New poll\u2026", newPoll), emoteB = button("ll-pill", "Emotes", act("#emotelistbtn")), chatB = add(el("div", "ll-chatacts"), newPollB, emoteB);
-    tips(headB); tips(titleB); upper.setAttribute("aria-label", "Up Next"); lower.setAttribute("aria-label", "Lists, Station and Chat"); lowH.hidden = true;
+    var subB = el("div", "ll-subrow"), upper = el("section", "ll-upper"), lower = el("section", "ll-lower"), headB = el("div", "ll-head"), lowH = el("div", "ll-lowhead"), grip = el("div", "ll-grip"), stripB = null;
+    var iconsB = add(el("div", "ll-icons"), lookB, fullB, moreB), moreQ = add(button("ll-btn ll-qmore", "", function () { menu(function (line) { if (lists.is().ready && id("queue").children.length) { pop.append(row("Save as a list\u2026", function () { shut(); show("lists"); saved.saveAs(); })); line(); } listMenu(line); }, moreQ); }, "Shuffle, clear Up Next, and more"), ic("more")), newPollB = button("ll-pill", "New poll\u2026", newPoll), emoteB = button("ll-pill", "Emotes", act("#emotelistbtn")), chatB = add(el("div", "ll-chatacts"), newPollB, emoteB);
+    moreQ.setAttribute("aria-haspopup", "menu"); add(headB, two, iconsB); add(subB, h2, sub, moreQ); tips(headB); upper.setAttribute("aria-label", "Up Next"); lower.setAttribute("aria-label", "Lists, Station and Chat"); lowH.hidden = true;
     /* The same parts in one of two orders. CyTube's own pieces come along inside the box they are in. What is scrolled, and where one was typing, stays */
+    var wasBeside = null;
     function lay(force) {
-      var s = panel.layout !== "tabs" && !small.matches, ann = id("announcements"), more1 = Object.keys(extra).map(function (k) { return extra[k].box; }), held = document.activeElement, spots, end = window.SCROLLCHAT; if (body.classList.contains("chatOnly") || s === stacked && !force) return;
+      var b1 = beside(), s = panel.layout !== "tabs" && b1, ann = id("announcements"), more1 = Object.keys(extra).map(function (k) { return extra[k].box; }), held = document.activeElement, spots, end = window.SCROLLCHAT; if (body.classList.contains("chatOnly")) return; if (b1 !== wasBeside) { wasBeside = b1; body.classList.toggle("ll-beside", b1); if (s === stacked && began) heading(); } if (s === stacked && !force) return;
       spots = [id("queue"), id("messagebuffer"), id("userlist"), find].concat(more1).filter(Boolean).map(function (n) { return [n, n.scrollTop]; }); if (ann && !side.contains(ann)) ann = null; if (!side.contains(held)) held = null;
       function into(box, all) { all.forEach(function (n) { if (n) box.append(n); }); }
       var turned = s !== stacked; stacked = s; body.classList.toggle("ll-cards", s); tabs.next.hidden = s;
       if (s) {
         if (began && !tabs[panel.low]) panel.low = panel.tab !== "next" && tabs[panel.tab] ? panel.tab : tabs.lists && lists.is().connected ? "lists" : "chat";
-        into(headB, [h2, two, lookB, fullB, moreB]); into(subB, [sub, shufB, clearB]); into(upper, [headB, subB, ann, form, find, cards.poll.box, cards.list.box, stripB, feed]); into(lower, [tabBar, lowH, cards.notice.box, cards.chat.box, saved.addon, saved.stay].concat(more1)); titleB.remove(); into(side, [upper, grip, lower]);
+        into(upper, [headB, subB, ann, form, find, cards.poll.box, cards.list.box, stripB, feed]); into(lower, [tabBar, lowH, cards.notice.box, cards.chat.box, saved.addon, saved.stay].concat(more1)); into(side, [upper, grip, lower]);
       } else {
-        [upper, grip, lower].forEach(function (n) { n.remove(); }); sub.title = ""; into(heads1, [h2, sub]); into(titleB, [heads1, two, lookB, fullB, moreB]);
-        into(side, [titleB, ann, form, find, cards.poll.box, cards.list.box, cards.notice.box, cards.chat.box, saved.addon, saved.stay].concat(more1, [feed, stripB, tabBar])); if (cards.poll.fold) fold("poll", false);
+        [upper, grip, lower].forEach(function (n) { n.remove(); }); 
+        into(side, [headB, tabBar, subB, ann, form, find, cards.poll.box, cards.list.box, cards.notice.box, cards.chat.box, saved.addon, saved.stay].concat(more1, [feed, stripB])); if (cards.poll.fold) fold("poll", false);
       }
       if (cards.chat.body.lastChild !== chatB) cards.chat.body.append(chatB); if (!began) return;
       spots.forEach(function (x) { x[0].scrollTop = x[1]; }); if (end && window.scrollChat) scrollChat(); if (held && held !== document.activeElement) held.focus({ preventScroll: true });
@@ -3522,7 +3617,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     grip.addEventListener("dblclick", function () { share(0.5, true); });
     grip.addEventListener("keydown", function (e) { var d = { ArrowUp: -0.05, ArrowDown: 0.05, Home: -1, End: 1 }[e.key]; if (!d) return; e.preventDefault(); share(panel.split + d, true); });
     lay(true); if (S.LISTS) place1("lists", "Lists", "lists", saved);
-    deck.append(add(el("div", "ll-now"), who), roomB, twoB); if (window.ResizeObserver) new ResizeObserver(function () { if (began && stacked) heading(); }).observe(deck); if (window.ResizeObserver) new ResizeObserver(function () { if (!lower.offsetHeight) return; lower.classList.toggle("ll-short", lower.offsetHeight < 17 * (parseFloat(getComputedStyle(root).fontSize) || 16)); saved.seat(); seat1(); }).observe(lower); fold("poll", false); fold("notice", false);
+    deck.append(add(el("div", "ll-now"), who), roomB, twoB); if (window.ResizeObserver) new ResizeObserver(function () { if (began && beside()) heading(); }).observe(deck); if (window.ResizeObserver) new ResizeObserver(function () { if (!lower.offsetHeight) return; lower.classList.toggle("ll-short", lower.offsetHeight < 17 * (parseFloat(getComputedStyle(root).fontSize) || 16)); seat1(); }).observe(lower); fold("poll", false); fold("notice", false);
     // CyTube's own pieces, moved into place. Safe to run again after CyTube's layout code has shuffled them.
     function arrange() {
       var wrap = id("wrap"), page1 = id("mainpage"), video = id("videowrap"); if (!wrap || !page1) return;
@@ -3542,8 +3637,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if (id("motd") && id("motd").style.display === "none") $("#togglemotd").trigger("click"); if (id("userlist") && id("userlist").style.display === "none") $("#userlisttoggle").trigger("click");
     }
     function begin() {
-      fresh = [].slice.call(id("queue") ? id("queue").children : []); arrange(); began = true; tv(); open(panel.open); typed(); mirror(); lay(true); show(cur());
-      window.addEventListener("resize", function () { lay(); }); setInterval(tick1, 15000); ["changeMedia", "setCurrent"].forEach(function (k) { after(k, function () { if (stacked) soon1(); }); }); after("mediaUpdate", function () { if (stacked && up.left() != null && !Object.keys(starts).length) soon1(); });
+      fresh = [].slice.call(id("queue") ? id("queue").children : []); arrange(); began = true; surface(); tv(); open(panel.open); typed(); mirror(); lay(true); show(cur());
+      window.addEventListener("resize", function () { lay(); }); setInterval(tick1, 15000); ["changeMedia", "setCurrent"].forEach(function (k) { after(k, soon1); }); after("mediaUpdate", function () { if (up.left() != null && !Object.keys(starts).length) soon1(); });
       function watch(n, fn, o) { if (!n) return null; var m = new MutationObserver(fn); m.observe(n, o); return m; }
       if (id("queue")) id("queue").addEventListener("scroll", inSight, { passive: true });
       rowsSeen = watch(id("queue"), later, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
@@ -4146,7 +4241,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.ROOM_THEME = window[ROOM_THEME_NAMES.old.page] = {
-    wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || prefs.face]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, accent: accent, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
-    state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now(), accent: accent.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
+    wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || wface.now()]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, accent: accent, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
+    state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now(), accent: accent.now(), face: wface.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();
