@@ -3465,7 +3465,14 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function seek1(on) { seek2(on); if (on) return seekI.focus(); if (words) { words = ""; draw(); } }
       function barFor(on) { if (on) { if (seekI.value !== words) { seekI.value = words; seekI.nextSibling.hidden = !words; } if (words && !seek) seek2(true); if (bar.parentNode !== stay) stay.append(bar); } stay.hidden = !on; }
       function newMenu() { add(pop, row("List", function () { shut(); newList(null); }, { lead: ic("lists"), small: "Empty, or from pasted links" }), row("Group", function () { shut(); newFolder(); }, { lead: ic("folder"), small: "Keeps lists together" }), row(SITE + " folder", function () { shut(); newOnline(); }, { lead: ic("cloud"), small: "Its videos become a list" })); }
-      function restMenu(line) { if (theirs()) { pop.append(row("CyTube playlists", function () { shut(); openC = true; openL = ""; draw(); box.scrollTop = 0; }, { lead: ic("lists"), end: String(all1().length || "") })); line(); } allPage(line); }
+      function restMenu(line) {
+        if (theirs()) { pop.append(row("CyTube playlists", toOwn, { lead: ic("lists"), end: String(all1().length || "") })); if (all1().length) pop.append(row("Show my CyTube playlists below the lists", function () { ownOn = !ownOn; store("ownrow", ownOn); sync(); ownAgain(); }, { role: "menuitemcheckbox", on: function () { return ownOn; }, sw: 1 })); line(); } allPage(line);
+      }
+      // the same page from a row below the lists, for people who have such playlists. The switch is remembered in this browser, for every channel, as the playlists are the same in all of them
+      var ownOn = load("ownrow", true) !== false; function toOwn() { shut(); openC = true; openL = ""; draw(); box.scrollTop = 0; }
+      function ownRow() { var n = theirs() && ownOn ? all1().length : 0, b; if (!n) return null; b = add(button("ll-name", "", toOwn), el("strong", "", "CyTube playlists")); b.setAttribute("aria-label", "CyTube playlists, " + n1(n)); return add(el("div", "ll-cyrow"), add(el("span", "ll-cytile"), ic("lists")), b, el("em", "", n1(n))); }
+      function ownAgain() { if (!part || openL || openC || words.trim()) return; if (pressed1()) { waits.rows = true; return; } var was = one(".ll-cyrow", part), now1 = ownRow(); if (!was === !now1) return; if (was) was.remove(); else part.append(now1); } // only this row comes or goes
+      ["rank", "setPermissions"].forEach(function (k) { after(k, function () { ownAgain(); }); }); // somebody's rights have changed while the page is open
       var heads2 = []; function onHead() { if (stacked) return; var at = heads2[0] && heads2[0][0], edge = box.getBoundingClientRect().top; heads2.forEach(function (x) { if (x[1] && x[1].getBoundingClientRect().bottom <= edge + 1) at = x[0]; }); barH.textContent = at || ""; } // in Tabs the first heading stands beside the tools and says which part one is in
 
       /* adding from a list */
@@ -3539,6 +3546,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           var hits = [], got = {}; lists.names().forEach(function (n) { lists.items(n).forEach(function (m) { if (m.key && !got[m.key] && lists.title(m) && fits(lists.title(m))) { got[m.key] = 1; hits.push([m, n]); } }); });
           if (hits.length) further = grow(part, hits, function (x) { return entry(x[0], x[1]); }); else if (!part.firstChild) part.append(el("p", "ll-hint", "Nothing in your lists for \u201C" + w + "\u201D."));
         } else if (!part.firstChild) part.append(el("p", "ll-hint", "No lists yet. Select + to make one, or save the current queue as your first list."));
+        if (!w) add(part, ownRow());
       }
       function connectForm() {
         var a = field("Address", { hide: true, hint: "https://script.google.com/macros/\u2026" }), d = field("Database id", { hide: true }), k = field("Key, if it has one", { hide: true }), f = el("form", "ll-join"), say = el("p", "ll-bad"), go = el("button", "ll-pill ll-main", "Connect"); go.type = "submit"; say.setAttribute("role", "alert");
