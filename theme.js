@@ -53,7 +53,9 @@ var ROOM_THEME_SETTINGS = {
         backdrop: "",                   // behind the video and panels; shows in the space around the video. 1920 x 1080 or larger
         banner: "",                     // no longer shown since the column became one plain surface. Kept, so that a channel that has one set needs no change
         corner: "",                     // beside the words when nothing is queued. A see-through PNG looks best, about 600 x 480
-        wheel: ""                       // behind the wheel. 1920 x 1080, quiet in the middle
+        wheel: "",                      // behind the wheel. 1920 x 1080, quiet in the middle
+        side: "",                       // at the top of the side panel, fading out below. Left empty there is none
+        picture: ""                     // one picture for backdrop, wheel and side, wherever none of its own is given
       }
     }
   },
@@ -744,6 +746,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       var v = t[kind] || "", at = +t.at[kind] || 0, f = firm[kind], ok = !who || (t.hearsay || []).indexOf(kind) < 0 && rankOf(who) >= need(RULE[kind]);
       if (c1) { if (v && !(v = c1.key(v))) return; if (v === c1.usual()) v = ""; } // one from a newer copy of this script, that I don't know: leave it
       else if (v && !has(kind === "mode" ? S.MODES : S.OVERLAYS, v)) return;
+      if ((kind === "mode" || kind === "over") && !v && rooms.is(look[kind]) && at <= lookAt[kind]) return; // a page with an earlier version doesn't know the room's own modes, and reads and writes them as none
       if (!ok && t.older && !c1) return; // up to l5b everybody could switch Mode and MST3K: what such a page of a member says about them may be that member's own doing
       if (!ok) { if (v === look[kind] || at <= lookAt[kind]) return; }
       else if (!hearsay(kind)) { if (c1 && v === look[kind] && at > lookAt[kind]) { lookAt[kind] = at; firm[kind] = { key: v, at: at }; } if (v === look[kind] || !at || at < lookAt[kind]) return; }
@@ -771,15 +774,9 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if (o && o.picture) look4(key, address(o.picture));
       moving.show(key, at);
     } else {
-      if (look.mode) body.classList.remove("ll-mode-" + look.mode);
-      look.mode = key; settled();
-      var m = S.MODES[key], art = m && m.pictures || {};
-      if (key) body.classList.add("ll-mode-" + key);
-      ["backdrop", "banner", "corner", "wheel"].forEach(function (slot) {
-        if (art[slot]) body.style.setProperty("--art-" + slot, "url(" + JSON.stringify(art[slot]) + ")"); else body.style.removeProperty("--art-" + slot);
-      });
+      look.mode = key; settled(); var m = S.MODES[key]; rooms.dress();
       if (m && typeof m.overlay === "string" && !keepOverlay) setLook("over", m.overlay, at, false, loose);
-      wheel.repaint("colours");
+      else if (!keepOverlay && rooms.is(look.over) && look.over !== key) setLook("over", "", at, false, loose); // the picture over the video that came with a room mode goes with it
     }
     menus();
   }
@@ -1173,10 +1170,10 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function steps(c) { return { room: css(c) }; } // fields, buttons and menus are the same in every room: theme.css
     // A mode brings its own colours (theme.css); the room's Background is back when it ends
     function paint() {
-      var k = trial || now(), c = !look.mode && code(k), by = c && steps(rgb(c));
-      body.classList.toggle("ll-tint", !look.mode && k === "tint"); body.classList.toggle("ll-matte", !look.mode && k === "matte");
-      SHADES.forEach(function (n) { if (by) body.style.setProperty("--" + n, by[n]); else body.style.removeProperty("--" + n); });
-      body.setAttribute("data-ll-ground", look.mode ? "mode" : k); accent.paint();
+      var k = trial || now(), none1 = !moded(), c = none1 && code(k), by = c && steps(rgb(c));
+      body.classList.toggle("ll-tint", none1 && k === "tint"); body.classList.toggle("ll-matte", none1 && k === "matte");
+      SHADES.forEach(function (n) { if (by) body.style.setProperty("--" + n, by[n]); else if (none1 || !rooms || !rooms.now() || !rooms.now().own) body.style.removeProperty("--" + n); });
+      body.setAttribute("data-ll-ground", none1 ? k : "mode"); accent.paint();
     }
     /* Tint. One sheet of colour for each thing that plays, made once, when it comes on; the next fades in over it. The colour is
        the picture shrunk to a single dot, which is never read, because browsers forbid reading a picture from another site.
@@ -1249,16 +1246,163 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     }
     function value(n) { return getComputedStyle(body).getPropertyValue(n).trim(); }
     function paint() {
-      var g = ground.trying() || ground.now(), k = trial || now(), sig = [k, g, look.mode].join(), c, r, of, all, n; if (sig === painted) return;
+      var g = ground.trying() || ground.now(), k = trial || now(), m = moded(), sig = [k, g, m].join(), c, r, of, all, n, own = m && rooms.now() && rooms.now().own; if (own) sig += JSON.stringify(own.lamp); if (sig === painted) return;
       c = rgb(code(k)); r = g === "black" ? [0, 0, 0] : g === "tint" || g === "matte" ? rgb(GROUNDS.slate.colour) : rgb(ground.code(g)); all = shades(c, step(r, 255, 0.13));
       for (n in all) { root.style.setProperty("--" + n, all[n]); body.style.removeProperty("--" + n); }
-      painted = sig; if (!look.mode) return;
+      painted = sig; if (!m) return;
+      if (own) { for (n in own.lamp) body.style.setProperty("--" + n, own.lamp[n]); return; }
       of = value("--lamp"); r = value("--panel"); if (!/^#.{6}$/.test(of)) { painted = ""; return; } if (of === all.lamp) return; // this mode has no accent of its own
       all = shades(rgb(of), step(/^#.{6}$/.test(r) ? rgb(r) : [40, 40, 50], 255, 0.13)); ["lamp-text", "lamp-hi", "lamp-pale"].forEach(function (n) { body.style.setProperty("--" + n, all[n]); });
     }
     return { set: SET, fix: lift, key: key, now: now, usual: usual, nameOf: nameOf, code: code, contrast: contrast, shades: shades, paint: paint, trying: function () { return trial; }, attempt: function (k) { if (trial === k) return; trial = k; paint(); } };
   })();
 
+  /* ===== the room's own modes, made in "Make a mode…" =====
+     A name, three colours and up to four picture links, never code. They are kept in the channel's message, in an invisible tag of their own beside the one below, because that is the one place that
+     reaches everybody at once and every newcomer, without lines of letters in chat:
+     <span class="rt-modes rt-m-ID-TIME-DATA rt-x-ID-TIME"></span>. rt-m is a mode, rt-x one that was deleted, TIME when that was, by CyTube's clock. For each ID the latest counts, so two people can save
+     at once, and an open page can't bring back what was deleted. An earlier version leaves this tag where it is and knows nothing of these modes.
+     What is in it comes from outside, like a code somebody pastes: proper() takes only what is a name, a colour or an https address. Everything else is as if it were not there. */
+  function moded() { return rooms ? rooms.key() : look.mode; } // the mode this screen is dressed in: the room's, or the one being made here
+  var rooms = (function () {
+    var MARK = /\s*<span class="rt-modes[^"]*">\s*<\/span>/g, MOST = 12, NAME = 24, LINK = 400, SPACE = 12000, LEFT = 12, PICS = ["pic", "wheel", "side", "over"], HUES = ["bg", "card", "accent"], WHITE = [255, 255, 255];
+    var all = bare(), other = [], out = null, trial = null, rev = 0, on = "", tryOver = el("div"); tryOver.id = "ll-over-try"; tryOver.hidden = true;
+    var rgb = ground.rgb, hex = ground.hex, step = ground.step, bright = ground.bright;
+
+    /* ----- what comes from outside ----- */
+    function name(v) { // it goes through chat when the mode is switched on, so only what comes out of there as it went in
+      var n = String(v == null ? "" : v).replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\uFE0F\u200D '\u2019&!?.,+-]/gu, " ").replace(/\s+/g, " ").trim();
+      return /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(n) ? Array.from(n).slice(0, NAME).join("").trim() : "";
+    }
+    function link(v) { // an https address of an ordinary website, written out by the browser. What could end a text in a stylesheet is replaced by its number
+      var t = String(v == null ? "" : v).trim(), u; if (!t || t.length > LINK) return "";
+      try { u = new URL(t); } catch (e) { return ""; }
+      if (!/^https:\/\//i.test(t) || u.protocol !== "https:" || u.username || u.password || !/^(?=.{4,253}$)([a-z0-9_-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(u.hostname) || /\.(local|localhost|internal|lan|home|corp)$/.test(u.hostname)) return "";
+      t = u.href.replace(/["'()<>\\`\s]/g, function (c) { return "%" + (256 + c.charCodeAt(0)).toString(16).slice(1).toUpperCase(); });
+      return t.length > LINK || /[^\x21-\x7e]/.test(t) ? "" : t;
+    }
+    function hue(k, v) { var m = /^#?([0-9a-f]{6})$/i.exec(String(v == null ? "" : v).trim()); return m ? hex((k === "accent" ? accent : ground).fix(rgb("#" + low(m[1])))) : ""; }
+    function proper(x) { // a mode with everything in it right, or null
+      var o = { name: name(x && x.name) }; if (!o.name) return null;
+      return HUES.every(function (k) { return o[k] = hue(k, x[k]); }) && PICS.every(function (k) { o[k] = link(x[k]); return o[k] || !x[k]; }) ? o : null;
+    }
+    function pack(d) { var t = [d.name].concat(HUES.map(function (k) { return d[k].slice(1); }), PICS.map(function (k) { return d[k].slice(8); })).join("\n").replace(/\n+$/, ""); return btoa(unescape(encodeURIComponent(t))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+    function unpack(s) {
+      var t, x = {}; try { t = decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))).split("\n"); } catch (e) { return null; }
+      if (t.length < 4 || t.length > 8) return null; x.name = t[0]; HUES.forEach(function (k, i) { x[k] = t[i + 1]; }); PICS.forEach(function (k, i) { x[k] = t[i + 4] ? "https://" + t[i + 4] : ""; });
+      return proper(x);
+    }
+    // a mode as one code, to hand to another room. The last four letters are worked out from the rest, so a code that was cut is noticed
+    function check(s) { var h = 7; for (var i = 0; i < s.length; i++) h = Math.imul(h, 31) + s.charCodeAt(i) | 0; return ("000" + ((h >>> 0) % 1679616).toString(36)).slice(-4); }
+    function code(d) { var s = pack(d); return "MODE1-" + s + check(s); }
+    function decode(t) { var m = /(?:^|[^\w-])MODE1-([\w-]{12,4000})(?![\w-])/.exec(String(t == null ? "" : t).replace(/\s+/g, "")), s = m && m[1].slice(0, -4); return m && check(s) === m[1].slice(-4) ? unpack(s) : null; }
+
+    /* ----- the other colours, worked out from the three -----
+       The quietest words are white at two thirds. What lies behind them is taken at its lightest, which is where the picture is plain white: the cards, and what is on the picture, are then made only as thick as it takes */
+    function lay1(c, a, on1) { return on1.map(function (v, i) { return v + (c[i] - v) * a; }); }
+    function quiet(b) { return accent.contrast(lay1(WHITE, 0.66, b), b); }
+    function least(a, good) { while (a < 1 && !good(a)) a = Math.min(1, a + 0.02); return Math.round(a * 100) / 100; }
+    function worked(d) {
+      var bg = rgb(d.bg), card = rgb(d.card), lamp = rgb(d.accent), dark = bg, seen, o = {}, worst = card, tint, lit, n;
+      while (bright(dark) > 0.0036) dark = dark.map(function (v) { return v * 0.96; }); seen = lay1(dark, 0.74, WHITE); // what the pictures are dimmed with is never lighter than it is in Anime night, where the words on them were measured
+      function thick(a, under) { a = least(a, function (x) { return quiet(lay1(WHITE, 0.08, lay1(card, x, under))) >= 4.7; }); /* 0.08: a field in it */ var c = lay1(card, a, under); if (bright(c) > bright(worst)) worst = c; return a; }
+      var under = d.pic ? seen : bg; o.room = d.bg; o.panel = d.card; o.cardrgb = card.join(", "); o.dim = dark.map(Math.round).join(", ");
+      o["a-see"] = thick(0.62, under); o["a-frost"] = thick(0.5, under); o["a-acrylic"] = thick(0.72, under); if (d.side || d.pic) o["a-side"] = thick(0.82, WHITE);
+      for (tint = 0.17; tint > 0.06 && quiet(lay1(lamp, tint, worst)) < 4.9;) tint -= 0.01; lit = lay1(lamp, tint, worst);
+      var menu = 0.1; while (menu > 0.02 && quiet(step(card, 255, menu * 1.8)) < 4.6) menu -= 0.01; o.menu = hex(step(card, 255, menu)); o.menu2 = hex(step(card, 255, menu * 1.8)); o.seg = hex(step(card, 255, menu * 2.7));
+      var s = accent.shades(lamp, lit); s["lamp-dim"] = "rgba(" + lamp.map(Math.round) + "," + tint.toFixed(2) + ")";
+      n = Math.min(quiet(worst), quiet(lit), accent.contrast(rgb(s["lamp-text"]), lit), accent.contrast(rgb(s["lamp-ink"]), lamp));
+      return { vars: o, lamp: s, low: Math.floor(n * 10) / 10 };
+    }
+
+    /* ----- the list, and the tag ----- */
+    function read(html) {
+      var t = raw(html).replace(/^\s*<span class="rt-modes|"><\/span>\s*<span class="rt-modes|">\s*<\/span>$/g, " "), was = words(all), hit, f, o;
+      t.split(/\s+/).forEach(function (w) {
+        var m = /^rt-(?:m-([a-z0-9]{6,14})-([a-z0-9]{1,9})-([\w-]{12,4000})|x-([a-z0-9]{6,14})-([a-z0-9]{1,9}))$/.exec(w), i, at, d, a, e; if (!w) return;
+        i = m && (m[1] || m[4]); at = m && parseInt(m[2] || m[5], 36); d = m && m[3] ? unpack(m[3]) : null;
+        if (!m || m[3] && !d) { if (/^[\w-]{1,4000}$/.test(w) && other.indexOf(w) < 0) other.push(w); return; } // from a later version perhaps: it stays in the message as it is
+        a = all[i]; e = { at: at, raw: m[3] || "", d: d }; if (!a || beats(e, a)) all[i] = e;
+      });
+      f = fit(all); live().forEach(function (i) { if (f.up.indexOf(i) < 0) delete all[i]; }); other = f.rest; hit = words(all) !== was;
+      if (hit) build();
+      if (out && (t + " ").indexOf(" " + word(out.id, out) + " ") >= 0) { o = out; out = null; clearTimeout(o.timer); o.then("", KEY + o.id); }
+      else if (out && all[out.id] && beats(all[out.id], out)) fail(!out.raw ? "" /* two deleted it at once: it is gone, as wished */ : all[out.id].raw ? "Another moderator saved a new version of this mode. Save again to replace it with your changes." : GONE); // theirs stays. To go on sending this one would be a quarrel
+      else if (out && out.raw && fit(withOut()).up.indexOf(out.id) < 0) fail(live().length >= MOST ? MANY : FULL);
+      return hit;
+    }
+    var KEY = "r_", GONE = "This mode was deleted by another moderator. Your changes weren\u2019t saved.", MANY = "There are already " + MOST + " room modes. Delete one first.", FULL = "The channel message is full. Delete a mode or use shorter picture links.";
+    function fail(no) { var o = out; out = null; clearTimeout(o.timer); o.then(no, KEY + o.id); }
+    function beats(x, y) { return !x.raw !== !y.raw ? !x.raw : x.at !== y.at ? x.at > y.at : x.raw > y.raw; } // of two states of one mode: deleted is for good, whatever the clocks say (a new mode always gets a new ID). Otherwise the later one
+    function words(l) { return Object.keys(l).sort().map(function (i) { return word(i, l[i]); }).join(" "); }
+    function withOut() { var l = bare(); Object.keys(all).forEach(function (i) { l[i] = all[i]; }); if (out && !(l[out.id] && beats(l[out.id], out))) l[out.id] = out; return l; } // with what is being saved
+    /* What there is room for, the same on every page whatever order things came in: the newest marks of deleted modes, then the newest modes, and in what is left of SPACE
+       the words a later version may have written. Each of the three ends at the first that doesn't fit, so an old small one never stands in for a newer big one. Several moderators can save at once, and the message can be edited by hand, so more may arrive than one page would ever save */
+    function fit(l) {
+      var n = 40, ids = Object.keys(l).sort(function (a, b) { return l[b].at - l[a].at || (a < b ? -1 : 1); });
+      function first(list, most, text) { var full = false; return list.slice(0, most).filter(function (x) { var w = text(x).length + 1; if (full || n + w > SPACE) { full = true; return false; } n += w; return true; }); }
+      function word1(i) { return word(i, l[i]); }
+      return { gone: first(ids.filter(function (i) { return !l[i].raw; }), LEFT, word1), up: first(ids.filter(function (i) { return l[i].raw; }), MOST, word1), rest: first(other.slice().sort(), 12, String) };
+    }
+    function word(i, e) { return e.raw ? "rt-m-" + i + "-" + e.at.toString(36) + "-" + e.raw : "rt-x-" + i + "-" + e.at.toString(36); }
+    function tag() { // what belongs in the message. In the same order on every page, so that nobody writes it again only to sort it
+      var l = withOut(), f = fit(l), ids = f.gone.concat(f.up).sort().map(function (i) { return word(i, l[i]); }).concat(f.rest);
+      return ids.length ? '<span class="rt-modes ' + ids.join(" ") + '"></span>' : "";
+    }
+    function raw(html) { return (String(html || "").match(MARK) || []).join(""); }
+    function live() { return Object.keys(all).filter(function (i) { return all[i].raw; }).sort(); }
+    function build() {
+      Object.keys(S.MODES).forEach(function (k) { if (S.MODES[k].data) delete S.MODES[k]; }); Object.keys(S.OVERLAYS).forEach(function (k) { if (S.OVERLAYS[k].of) delete S.OVERLAYS[k]; });
+      live().slice(0, MOST).forEach(function (i) {
+        var d = all[i].d, k = KEY + i, n = d.name, x = 2; while (taken(n)) n = Array.from(d.name).slice(0, NAME - 1 - String(x).length).join("").trim() + " " + x++; // two people gave the same name at once. Chat switches by name
+        S.MODES[k] = entry1(d, n, k); if (d.over) S.OVERLAYS[k] = { name: n + " frame", about: "Belongs to " + n, picture: d.over, of: k };
+      });
+      rev++; var k = look.mode, o = look.over;
+      if (o.indexOf(KEY) === 0) { if (!has(S.OVERLAYS, o)) setLook("over", "", lookAt.over, true, hearsay("over")); else setLook("over", o, lookAt.over, true, hearsay("over")); }
+      if (k.indexOf(KEY) === 0) setLook("mode", has(S.MODES, k) ? k : "", lookAt.mode, true, hearsay("mode")); else if (body.classList.contains("ll")) menus();
+      if (frame.modes) frame.modes();
+    }
+    function entry1(d, n, k) { return { name: n, overlay: d.over ? k : null, pictures: { backdrop: d.pic, wheel: d.wheel || d.pic, side: d.side || d.pic }, own: worked(d), data: d }; }
+    function taken(n, but) { return same(n, "Everyday") || Object.keys(S.MODES).some(function (k) { return k !== but && same(S.MODES[k].name, n); }); }
+
+    /* ----- saving ----- */
+    function mine() { return named() && CLIENT.rank >= 2 && may("WHO_CAN_SWITCH_MODES"); }
+    function cannot() { // why this person can't save one, in words, or ""
+      return !mine() ? "Only moderators can save modes." : !S.REMEMBER_IN_MOTD ? "This room\u2019s settings keep the theme out of the channel message, so it can\u2019t save modes." :
+        !window.hasPermission("motdedit") ? "You can\u2019t save modes yet. Ask an admin to set \u201CEdit MOTD\u201D to Moderator in Channel Settings \u2192 Permissions." : "";
+    }
+    // d: the mode, or null to delete it. then(what went wrong, key) comes once the room has it
+    function put(key1, d, then) {
+      var i = key1 ? key1.slice(KEY.length) : Date.now().toString(36) + Math.random().toString(36).slice(2, 4), was = all[i], no = cannot(), t, l; if (no) return then(no); if (out) return then("Still saving the last change. Try again in a moment.");
+      if (key1 && !(was && was.raw)) return d ? then(GONE) : then("", key1); // somebody else has deleted it meanwhile
+      if (d && !(d = proper(d))) return then("This mode has an error. Check its settings and try again."); if (d && taken(d.name, key1)) return then("There is already a mode with this name.");
+      if (d && !(was && was.raw) && live().length >= MOST) return then(MANY);
+      var o = out = { id: i, at: Math.max(Math.floor(clock()), was ? was.at + 1 : 1), raw: d ? pack(d) : "", then: then }; t = tag(); l = withOut();
+      if (d && (fit(l).up.length < Object.keys(l).filter(function (x) { return l[x].raw; }).length || untag(CHANNEL.motd).length + lookTag().length + t.length > 20000)) { out = null; return then(FULL); }
+      o.timer = setTimeout(function () { if (out === o) fail("Couldn\u2019t save the change to the room. Try again."); }, 8000); write(untag(CHANNEL.motd));
+    }
+
+    /* ----- putting one on this screen ----- */
+    var SLOTS = ["backdrop", "banner", "corner", "wheel", "side"], VARS = ["room", "panel", "cardrgb", "dim", "a-see", "a-frost", "a-acrylic", "a-side", "menu", "menu2", "seg"];
+    function key() { return trial ? "*" + rev : look.mode; }
+    function now() { return trial || S.MODES[look.mode]; }
+    function dress() {
+      var m = now(), art = m && m.pictures || {}, own = m && m.own, to = trial ? "" : look.mode, c;
+      if (on) body.classList.remove("ll-mode-" + on); on = to; if (to) body.classList.add("ll-mode-" + to); body.classList.toggle("ll-own", !!own);
+      SLOTS.forEach(function (slot) { var p = art[slot] || slot !== "banner" && slot !== "corner" && art.picture; if (p) body.style.setProperty("--art-" + slot, "url(" + JSON.stringify(p) + ")"); else body.style.removeProperty("--art-" + slot); });
+      VARS.forEach(function (n) { var v = own && own.vars[n]; if (v != null) body.style.setProperty("--" + n, v); else body.style.removeProperty("--" + n); });
+      c = getComputedStyle(body); [["backdrop", "room"], ["wheel", "wheel"], ["side", "side"]].forEach(function (x) { body.classList.toggle("ll-pic-" + x[1], !!m && /url\(/.test(c.getPropertyValue("--art-" + x[0]))); });
+      if (art.backdrop || art.picture) body.style.setProperty("--mid", ".74"); else body.style.removeProperty("--mid"); // a drawing of the theme's own needs less: see theme.css
+      tryOver.hidden = !(trial && trial.over); tryOver.style.backgroundImage = trial && trial.over ? "url(" + JSON.stringify(trial.over) + ")" : ""; body.classList.toggle("ll-trying", !tryOver.hidden);
+      if (!tryOver.hidden && over.parentNode && tryOver.parentNode !== over.parentNode) over.parentNode.append(tryOver);
+      ground.paint(); wheel.repaint("colours");
+    }
+    function attempt(d) { // the one being made, on this screen only; null = the room's again
+      d = d && proper($.extend({}, d, { name: "x" })); if (!d && !trial) return null; trial = d ? entry1(d, d.name, null) : null; if (trial) trial.over = d.over; rev++; dress(); return trial && trial.own;
+    }
+    return { MARK: MARK, NAME: NAME, key: key, now: now, read: read, tag: tag, raw: raw, settled: function (html) { return raw(html).trim() === tag(); }, any: function () { return !!live().length; }, list: function () { return Object.keys(S.MODES).filter(function (k) { return !!S.MODES[k].data; }); },
+      is: function (k) { return String(k).indexOf(KEY) === 0; }, stale: function (html) { var m = /class="ll-keep[^"]* ll-m-(\w+)/.exec(html || ""); return !!m && m[1].indexOf(KEY) === 0 && !has(S.MODES, m[1]); } /* the look still names one that was deleted */, name: name, link: link, hue: hue, proper: proper, code: code, decode: decode, pack: pack, worked: worked, taken: taken, mine: mine, cannot: cannot, put: put, dress: dress, attempt: attempt, trying: function () { return !!trial; } };
+  })();
   /* The channel message is the one thing an unattended room keeps, so the mode, the Background, the accent and the look of the wheel are tucked in there as an invisible tag:
      <span class="ll-keep ll-m-anime ll-o-show ll-g-plum-... ll-a-blue-... ll-f-close-... ll-t-..."></span>, with the time each was switched. Only people
      CyTube allows to edit the message can write it, and several of them may be here at once:
@@ -1267,7 +1411,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
      - CyTube can only replace the whole message. If somebody's edit slips in just before mine lands, my own copy coming
        back tells me so, and I put their words back at once. */
   var TAG = /\s*<span class="ll-keep[^"]*">\s*<\/span>/g, keepTimer, writes = [], same3 = [], letGo = false, mineOut = null, oldTexts = [];
-  function untag(html) { return String(html || "").replace(TAG, ""); }
+  function untag(html) { return String(html || "").replace(TAG, "").replace(rooms.MARK, ""); }
   function tagged(html) {
     var t = /class="ll-keep([^"]*)"/.exec(html || ""); if (!t) return null;
     var m = / ll-m-(\w+)/.exec(t[1]), o = / ll-o-(\w+)/.exec(t[1]), g = / ll-g-(\w+)-(\w+)/.exec(t[1]), a = / ll-a-(\w+)-(\w+)/.exec(t[1]), f = / ll-f-(\w+)-(\w+)/.exec(t[1]), w = / ll-t-(\w+)-(\w+)/.exec(t[1]);
@@ -1279,9 +1423,14 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   function worth() { return !!(firm.mode.key || firm.over.key || firm.ground.key || firm.accent.key || firm.ground.at || firm.accent.at || firm.face.at); }
   // an older copy with nothing of its own to keep takes the whole tag out, an accent and Tint with it: that isn't somebody's wish
   function bare1() { var g = firm.ground; return !firm.mode.key && !firm.over.key && (!g.at || (g.key || ground.usual()) === ground.before()); }
-  function withTag(text) {
+  function lookTag() {
     var m = firm.mode, o = firm.over, g = firm.ground, a = firm.accent, f = firm.face, tag = worth() ? '<span class="ll-keep' + (m.key ? " ll-m-" + m.key : "") + (o.key ? " ll-o-" + o.key : "") + (g.at ? " ll-g-" + ground.word(g.key || ground.usual()) + "-" + g.at.toString(36) : "") + (a.at ? " ll-a-" + (a.key || accent.usual()).replace("#", "x") + "-" + a.at.toString(36) : "") + (f.at ? " ll-f-" + (f.key || wface.usual()) + "-" + f.at.toString(36) : "") + " ll-t-" + m.at.toString(36) + "-" + o.at.toString(36) + '"></span>' : "";
-    return text.length + tag.length > 20000 ? text : text + tag; // CyTube cuts the message there
+    return tag;
+  }
+  // The words, the look and the room's own modes. CyTube cuts the message at 20,000 characters. Where not all of it fits, the modes come before the look: a look is chosen again with one press
+  function withTag(text) {
+    var l = letGo || !inStep ? (String(CHANNEL.motd || "").match(TAG) || []).join("") : lookTag(), m = rooms.tag(), n = 20000 - text.length;
+    return l.length + m.length <= n ? text + l + m : m.length <= n ? text + m : l.length <= n ? text + l : text;
   }
   function savers() { var n = CHANNEL.perms ? CHANNEL.perms.motdedit : 3; return runners().filter(function (k) { return same(k, CLIENT.name) || rankOf(k) >= n; }); }
   function remember() {
@@ -1289,11 +1438,11 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     if (S.REMEMBER_IN_MOTD) keepTimer = setTimeout(save, 1200 + 900 * Math.max(0, savers().indexOf(low(CLIENT.name || ""))));
   }
   function save() {
-    if (!inStep || letGo || !named() || !window.hasPermission("motdedit")) return;
+    if (!inStep || !named() || !window.hasPermission("motdedit")) return;
     var t = tagged(CHANNEL.motd), text = untag(CHANNEL.motd), now = performance.now();
     var m = firm.mode.key, o = firm.over.key, g = firm.ground.key, a = firm.accent.key, f = firm.face; // never hearsay
-    if (t ? t.mode === m && t.over === o && t.ground === g && t.accent === a && (f.at ? t.face === f.key : t.face === null) : !worth()) return;
-    if (withTag(text) === text && !t) return; // too long to hold it
+    if (rooms.settled(CHANNEL.motd) && !rooms.stale(CHANNEL.motd) && (letGo || (t ? t.mode === m && t.over === o && t.ground === g && t.accent === a && (f.at ? t.face === f.key : t.face === null) : !worth()))) return;
+    if (withTag(text) === text && !t && !rooms.raw(CHANNEL.motd) || withTag(text) === CHANNEL.motd) return; // too long to hold it
     /* The same message three times within ten minutes: somebody keeps undoing it. Then it is left alone until the look or the words change, or the first of the three is ten minutes old */
     var full1 = withTag(text); same3 = same3.filter(function (x) { return x.full === full1 && now - x.at < 600000; }); if (same3.length >= 3) { keepTimer = setTimeout(save, 600050 - (now - same3[0].at)); return; }
     writes = writes.filter(function (w) { return now - w < 60000; });
@@ -1306,6 +1455,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     socket.emit("setMotd", { motd: full });
   }
   function heardMotd(html, was) {
+    rooms.read(html); // before the look, which may name one of them
     var text = untag(html), wasText = untag(was), t = tagged(html), out0 = mineOut;
     if (oldTexts.indexOf(wasText) < 0) { oldTexts.push(wasText); if (oldTexts.length > 30) oldTexts.shift(); }
     if (text !== wasText) letGo = false;
@@ -3041,7 +3191,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           var keys1 = [""].concat(Object.keys(S.MODES)), tiles = el("div", "ll-tiles" + (keys1.length > 4 ? " ll-tiles3" : "")); head("Mode"); // up to four are large, two in a row; more are smaller, three in a row; past six they scroll in a place of their own
           tiles.setAttribute("role", "group"); tiles.setAttribute("aria-label", "Mode, for the whole room");
           keys1.forEach(function (k) {
-            var w = el("i", "ll-swatch" + (k ? " ll-mode-" + k : "")), m = S.MODES[k]; if (k) w.style.backgroundImage = m.pictures && m.pictures.backdrop ? "url(" + JSON.stringify(m.pictures.backdrop) + ")" : "var(--art-backdrop)"; else if (ground.picture()) w.style.backgroundImage = "url(\"" + ground.picture() + "\")";
+            var w = el("i", "ll-swatch" + (k ? " ll-mode-" + k : "")), m = S.MODES[k]; if (m && m.data) maker.swatch(w, m); else if (k) w.style.backgroundImage = m.pictures && m.pictures.backdrop ? "url(" + JSON.stringify(m.pictures.backdrop) + ")" : "var(--art-backdrop)"; else if (ground.picture()) w.style.backgroundImage = "url(\"" + ground.picture() + "\")";
             tiles.append(row(k ? m.name : "Everyday", function () { switchLook("mode", k); }, { role: "menuitemradio", on: function () { return look.mode === k; }, lead: w }));
           }); pop.append(tiles);
           if (keys1.length > 6) { // two rows, and the upper part of the third shows that there are more
@@ -3049,6 +3199,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
             if (on1) tiles.scrollTop = on1.offsetTop - t1[0].offsetTop - (tiles.clientHeight - on1.offsetHeight) / 2; // the one that is on is in sight
           }
         }
+        if (okM && rooms.mine()) { pop.append(row("Make a mode\u2026", function () { maker.open(); })); if (rooms.any()) pop.append(row("Edit room modes\u2026", function () { maker.open("list"); })); }
         if (okO) overMenu(head); if (okM || okO) pop.append(el("hr", "ll-rule"));
         if (okC) fold1("Room colours", dots, function () { head("Background"); colours("ground"); head("Accent"); colours("accent"); });
         if (okO) fold1("The wheel", function (e) { e.textContent = wface.nameOf(wface.now()); }, function () { seg("Look of the wheel, for the whole room", Object.keys(FACES).map(function (k) { return [k, FACES[k].name]; }), wface.now, function (k) { switchLook("face", k); }); });
@@ -3076,7 +3227,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         midB = row("Centred", function () { var k = kind1(); if (k) press1(key1(k, !mid1())); else { store("middle", middle = !middle); sync(); } }, { role: "menuitemcheckbox", on: mid1, sw: 1, small: function () { return kind1() ? "Off: they sit at the right" : mid1() ? "Next time, they sit in the middle" : "Next time, they sit at the right"; } }); midB.dataset.over = "middle";
         function rest1() { midB.disabled = !kind1() && !kinds.some(function (x) { return has(O, x[0] + "mid"); }); say.textContent = trouble(look.over); say.hidden = !say.textContent || !kind1(); } rest1(); live.push(rest1); add(pop, g, say, midB);
       }
-      var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; if (!kinds.length) head("Over the video");
+      var more1 = Object.keys(O).filter(function (k) { return !four.test(k) && (!O[k].of || look.mode === O[k].of || look.over === k); }); /* the frame of a room mode only while that mode is on */ if (!more1.length) return; if (!kinds.length) head("Over the video");
       more1.forEach(function (k) { pop.append(row(O[k].name, function () { press1(look.over === k ? "" : k); }, { role: "menuitemcheckbox", on: function () { return look.over === k; }, sw: 1, small: function () { return trouble(k) || O[k].about || ""; } })); });
     }
     // the same dots for everybody who may switch it; the last one opens the sliders
@@ -3127,10 +3278,137 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function seat1() { var up1 = stacked && upper.offsetHeight ? upper.getBoundingClientRect() : null; toastB.style.bottom = up1 ? Math.round(innerHeight - up1.bottom + 10) + "px" : ""; }
     function toast(t) { if (!t) return; clearTimeout(toastT); toastB.textContent = t; seat1(); toastB.classList.add("ll-up"); /* in the two cards: at the lower end of Up Next, never over the buttons of a form in the card below */ toastT = setTimeout(function () { toastB.classList.remove("ll-up"); }, 7000); }
 
+    /* ----- Make a mode…: a window over the side panel. What is made shows in the room behind it, on this screen only, until it is saved ----- */
+    var maker = (function () {
+      var host = el("section", "ll-maker"), d = null, kept = null /* a new one that isn't saved yet, while another is edited */, editing = "", view = "", back1 = null, tab = "backdrop", fold2 = false, busy = false, late = {}, bad = bare(), say, saveB; host.hidden = true; side.append(host);
+      var TABS = { backdrop: "Backdrop", wheel: "Wheel", side: "Side panel" }, HINT = {
+        backdrop: "The video hides most of the picture. People see a strip along the bottom, or at the left and right edges on an extra-wide screen.",
+        wheel: "The wheel covers the left half, and the list covers the right quarter. Put important parts just right of the middle and in the lower half.",
+        side: "It fills the top of the panel and fades out below, so put what matters near the top." };
+      // where things are on four screens, as measured in the room: [name, width, height, the video, the cards, the wheel, the video and the list while the wheel is open]
+      var SEEN = [["Computer", 1920, 1080, [0, 0, 1576, 886], [[1590, 8, 322, 528], [1590, 544, 322, 528]], [252, 40, 936, 936], [1440, 20, 460, 259], [1430, 446, 480, 333]],
+        ["Laptop", 1366, 768, [0, 0, 1046, 588], [[1060, 8, 298, 372], [1060, 388, 298, 372]], [179, 28, 666, 666], [1024, 20, 322, 181], [1014, 368, 342, 342]],
+        ["Extra-wide screen", 3440, 1440, [307, 0, 2416, 1359], [[3048, 9, 382, 706], [3048, 725, 382, 706]], [753, 54, 1247, 1247], [2756, 24, 660, 371], [2744, 593, 684, 395]],
+        ["Phone", 390, 844, [0, 0, 390, 219], [[0, 279, 390, 565]], [17, 292, 356, 356], [0, 0, 390, 219], [16, 770, 358, 74]]];
+      function fresh() { var g = ground.code(ground.now()) || "#0d0d0f"; return { name: "", bg: g, card: "#1c1c20", accent: accent.code(accent.now()), pic: "", wheel: "", side: "", over: "" }; }
+      function url(v) { return v ? "url(" + JSON.stringify(v) + ")" : ""; }
+      function tell(t, wrong) { say.textContent = t || ""; say.classList.toggle("ll-bad", !!wrong); }
+      function input(o) { var i = el("input", "form-control"); i.type = "text"; i.spellcheck = false; i.autocomplete = "off"; i.placeholder = o.hint || ""; i.maxLength = o.most || 1000; i.value = o.value || ""; i.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); i.blur(); } }); return i; }
+      function field1(label, end, box) { return add(el("label", "ll-mk-field"), add(el("span"), el("strong", "", label), end ? el("em", "", end) : null), box); }
+      function at(box, r, W, H) { ["left", "top", "width", "height"].forEach(function (k, i) { box.style[k] = (100 * r[i] / (i % 2 ? H : W)).toFixed(2) + "%"; }); return box; }
+      function mini(kind, s) { // a small room with the picture in it: in colour where people see it
+        var W = s[1], H = s[2], f = el("figure"), m = el("div", "ll-tiny"), v = kind === "backdrop" ? d.pic : d[kind] || d.pic, pic = el("i", "ll-tiny-pic"), good = rooms.link(v), C = s[4], phone = W < 500;
+        function put(cls, r) { var i = at(el("i", cls), r, W, H); m.append(i); return i; }
+        if (kind === "side") { var S1 = C[0], h = Math.min(S1[3], 176); f.style.flexGrow = S1[2] / S1[3]; m.style.aspectRatio = S1[2] + "/" + S1[3]; m.style.background = rooms.hue("card", d.card); at(pic, [0, 0, S1[2], h], S1[2], S1[3]); pic.classList.add("ll-tiny-fade"); m.append(pic); W = S1[2]; H = S1[3]; put("ll-tiny-words", [W * .1, Math.min(190, H * .3), W * .68, H * .64]); }
+        else {
+          f.style.flexGrow = W / H; m.style.aspectRatio = W + "/" + H; m.style.background = rooms.hue("bg", d.bg); at(pic, kind === "wheel" && phone ? [0, 219, 390, 625] : [0, 0, W, H], W, H); if (kind === "backdrop") pic.style.backgroundPosition = "center bottom"; m.append(pic);
+          if (kind === "wheel") { put("ll-tiny-disc", s[5]); put("ll-tiny-video", s[6]); put("ll-tiny-words", s[7]); }
+          else { put("ll-tiny-video", s[3]); C.forEach(function (c) { put("ll-tiny-card", c).style.background = rooms.hue("card", d.card); put("ll-tiny-words", [c[0] + c[2] * .1, c[1] + c[3] * .12, c[2] * .7, c[3] * .8]); }); }
+        }
+        pic.style.backgroundImage = url(good); f.setAttribute("aria-hidden", "true"); return add(f, m, el("figcaption", "", s[0]));
+      }
+      function minis(box, kind) { box.textContent = ""; (kind === "side" ? [SEEN] : [SEEN.slice(0, 2), SEEN.slice(2)]).forEach(function (l) { var r = el("div", "ll-tinies"); l.forEach(function (s) { r.append(mini(kind, s)); }); box.append(r); }); }
+
+      /* ----- the page with everything on it ----- */
+      function wrong(k) { // what is wrong with this link, or ""
+        var v = d[k].trim(); if (!v) return ""; if (!rooms.link(v)) return v.length > 400 ? "This link is too long. It can be up to 400 characters." : "Use a link to a picture that starts with https://";
+        return bad[v] ? "This picture didn\u2019t load. Check the link." : /^https:\/\/(cdn|media)\.discordapp\.(com|net)\//i.test(v) ? "Links to pictures on Discord stop working after about a day. Put the picture on another site." : "";
+      }
+      function main() {
+        var body1 = el("div", "ll-mk-body"), nameI = input({ hint: "e.g. Horror night", most: rooms.NAME, value: d.name }), note1 = el("p", "ll-hint1"), prev = [];
+        nameI.addEventListener("input", function () { d.name = nameI.value; ready(); }); nameI.addEventListener("change", function () { nameI.value = d.name = rooms.name(d.name); ready(); });
+        function look1() { // the room behind, the previews and the line about the colours, from what the fields say now
+          var x = $.extend({}, d); ["pic", "wheel", "side", "over"].forEach(function (k) { x[k] = bad[x[k].trim()] ? "" : rooms.link(x[k]); }); var own = rooms.attempt(x); prev.forEach(function (f) { f(); });
+          var moved = ["bg", "card", "accent"].some(function (k) { return rooms.hue(k, d[k]) !== low(d[k]); }); note1.textContent = own ? (moved ? "Adjusted so words stay readable (" : "Words and accent stay readable (") + own.low.toFixed(1) + ":1)." : ""; ready();
+        }
+        function ready() { var no = rooms.cannot(); saveB.disabled = busy || !!no; if (no) tell(no); else if (!busy) tell(""); }
+        function hue1(k, label) {
+          var sw = el("input"), c = input({ most: 7, value: d[k] }); sw.type = "color"; sw.value = d[k]; sw.setAttribute("aria-label", label); c.setAttribute("aria-label", label + ", colour code");
+          function set(v) { d[k] = low(v); look1(); }
+          sw.addEventListener("input", function () { c.value = sw.value; clearTimeout(late[k]); late[k] = setTimeout(function () { set(sw.value); }, 60); });
+          c.addEventListener("input", function () { var m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(c.value.trim()); if (!m) return; m = "#" + low(m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1]); sw.value = m; set(m); }); c.addEventListener("change", function () { c.value = d[k]; });
+          return add(el("div", "ll-mk-hue"), el("span", "", label), sw, c);
+        }
+        function picture1(k, label, end, hint, extra1) {
+          var i = input({ hint: hint, value: d[k] }), p = el("p", "ll-hint1 ll-bad"); i.inputMode = "url"; i.dataset.of = k;
+          function mark() { p.textContent = wrong(k); p.hidden = !p.textContent; } mark();
+          function load1() { var v = d[k].trim(), good = rooms.link(v), im; if (!good || bad[v] === 0) { mark(); return look1(); } im = new Image(); im.onload = function () { bad[v] = 0; mark(); if (view === "main") look1(); }; im.onerror = function () { bad[v] = 1; mark(); if (view === "main") look1(); }; delete bad[v]; mark(); im.src = good; look1(); }
+          i.addEventListener("input", function () { d[k] = i.value.trim(); clearTimeout(late[k]); late[k] = setTimeout(load1, 500); }); i.addEventListener("change", function () { clearTimeout(late[k]); load1(); });
+          return add(field1(label, end, i), p, extra1);
+        }
+        function shown(kind) { var b = el("div"); function f() { minis(b, kind); } f(); prev.push(f); return b; }
+        var hues = add(el("div", "ll-mk-hues"), hue1("bg", "Background"), hue1("card", "Cards"), hue1("accent", "Accent"));
+        var used = el("p", "ll-hint1"), seg = el("div", "ll-seg"), hint = el("p", "ll-hint1"), big = el("div"), foldB, foldBox = el("div", "ll-mk-fold"), others = el("div", "ll-mk-part"); seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Preview");
+        function tabs1() { used.textContent = fold2 ? "Used everywhere you don\u2019t choose another one." : "Used for the backdrop, the wheel and the side panel."; var k = fold2 ? "backdrop" : tab; seg.hidden = fold2; hint.textContent = HINT[k]; [].forEach.call(seg.children, function (b) { flip(b, b.dataset.is === k); }); minis(big, k); }
+        Object.keys(TABS).forEach(function (k) { var b = button("", TABS[k], function () { tab = k; tabs1(); }); b.dataset.is = k; b.setAttribute("role", "radio"); seg.append(b); }); prev.push(tabs1);
+        ["wheel", "side"].forEach(function (k) { foldBox.append(add(el("div", "ll-mk-part"), picture1(k, TABS[k], "optional", "Uses the picture above"), el("p", "ll-hint1", HINT[k]), shown(k))); });
+        foldB = add(button("ll-mk-more", "", function () { fold2 = !fold2; foldBox.hidden = !fold2; foldB.setAttribute("aria-expanded", fold2); tabs1(); }), ic("fwd"), el("span", "", "Use different pictures")); foldB.setAttribute("aria-expanded", fold2); foldBox.hidden = !fold2;
+        add(others, picture1("over", "Over the video", "1920 \u00D7 1080 PNG", "Optional frame over the video"), el("p", "ll-hint1", "A transparent picture shown over the video while this mode is on."));
+        add(body1, field1("Name", "", nameI), add(el("div", "ll-mk-part"), el("strong", "", "Colours"), hues, note1), add(el("div", "ll-mk-part"), picture1("pic", "Picture", "wide, 1920 \u00D7 1080 or larger", "Paste a picture link"), used, seg, hint, big, el("p", "ll-hint1", "In colour: the part people see. In the room it is darker, so the words stay readable."), foldB, foldBox), others);
+        saveB = button("ll-pill ll-main", "Save", save); var copyB = button("ll-pill", "Copy mode", function () { copy(copyB); });
+        page(editing ? "Edit a mode" : "Make a mode", body1, [copyB, saveB], editing ? null : add(button("ll-pill", "Paste a code", function () { paste1(); })), el("p", "ll-hint1", "Only you see this until you save."));
+        look1(); return nameI;
+      }
+      function page(title, body1, acts, more, under) {
+        var x = add(button("ll-btn", "", close, "Close"), ic("close")); host.textContent = ""; say = el("p", "ll-hint1"); say.setAttribute("role", "status"); host.setAttribute("aria-label", title);
+        add(host, add(el("div", "ll-mk-head"), el("h2", "", title), more, x), under || null, body1, add(el("div", "ll-mk-foot"), say, acts.length ? [].reduce.call(acts, function (g, b) { return add(g, b); }, el("div", "ll-mk-acts")) : null));
+      }
+      function right1(k) { var v = d[k].trim(); return !v || rooms.link(v) && !bad[v]; }
+      function whole() { // the mode as it would be saved; what is missing is said, and its field gets the cursor
+        var k = ["pic", "wheel", "side", "over"].filter(function (x) { return !right1(x); })[0], i; if (!rooms.name(d.name)) { tell("Give the mode a name first.", true); one("input", host).focus(); return null; }
+        if (k) { if ((k === "wheel" || k === "side") && !fold2) one(".ll-mk-more", host).click(); i = one("[data-of=" + k + "]", host); tell("One of the picture links doesn\u2019t work. Fix it or take it out.", true); i.focus(); return null; }
+        return rooms.proper(d);
+      }
+      function save() {
+        var x = whole(), was = S.MODES[editing], was1 = editing, over1 = x && x.over; if (!x || busy) return; busy = true; saveB.disabled = true; tell("Saving\u2026");
+        rooms.put(editing, x, function (no, key) {
+          busy = false; if (no && was1 && editing === was1 && !S.MODES[was1]) return lost(no); if (no) { if (view === "main") { saveB.disabled = false; tell(no, true); } else toast(no); return; }
+          d = kept; kept = null; editing = ""; if (!was1) switchLook("mode", key); else if (look.mode === key && over1 && !was.data.over) switchLook("over", key); if (view === "main") close(); toast("\u201C" + x.name + "\u201D is saved" + (was1 ? "." : " and turned on."));
+        });
+      }
+      function copy(b) {
+        var x = whole(), t; if (!x) return; t = rooms.code(x); function done() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy mode"; }, 2000); tell("Share this code so someone can add your mode to their room."); }
+        function old() { var a = el("textarea"), ok = false; a.value = t; a.style.cssText = "position:fixed;opacity:0;pointer-events:none"; host.append(a); a.select(); try { ok = document.execCommand("copy"); } catch (e) { /* no */ } a.remove(); if (ok) done(); else tell("Your browser blocked copying. Try again.", true); }
+        try { navigator.clipboard.writeText(t).then(done, old); } catch (e) { old(); }
+      }
+
+      /* ----- a code somebody sent ----- */
+      function paste1() {
+        var t = el("textarea", "form-control"), go1, back = button("ll-pill", "Cancel", function () { view = "main"; main().focus(); }); t.rows = 6; t.spellcheck = false; t.setAttribute("aria-label", "Mode code"); view = "paste"; rooms.attempt(null);
+        go1 = button("ll-pill ll-main", "Load mode", function () { var x = rooms.decode(t.value); if (!x) { tell("That code doesn\u2019t look right. Check that you copied all of it.", true); return t.focus(); } d = x; bad = bare(); fold2 = !!(d.wheel || d.side); view = "main"; main(); });
+        page("Paste a code", add(el("div", "ll-mk-body"), el("p", "", "Paste a code copied with \u201CCopy mode\u201D. You can change it before saving."), t), [back, go1]); t.focus();
+      }
+
+      /* ----- the modes this room has made ----- */
+      function list1(ask1) {
+        var b = el("div", "ll-mk-body"), no = rooms.cannot(), first; view = "list"; rooms.attempt(null);
+        rooms.list().forEach(function (k) {
+          var m = S.MODES[k], r = el("div", "ll-mk-mode"), w = el("i", "ll-swatch"), e, x; swatch1(w, m); r.dataset.of = k;
+          if (ask1 === k) { r.classList.add("ll-asks"); add(r, el("p", "", "Delete \u201C" + m.name + "\u201D from this room?"), first = button("ll-pill ll-risk", "Delete", function () { gone(k); }), button("ll-pill", "Keep", function () { list1(); })); b.append(r); return; }
+          e = button("ll-pill", "Edit", function () { kept = d; d = $.extend({}, m.data); editing = k; bad = bare(); fold2 = !!(d.wheel || d.side); view = "main"; main().focus(); }, "Edit " + m.name); x = button("ll-pill", "Delete", function () { list1(k); }, "Delete " + m.name); e.disabled = x.disabled = !!no || busy; b.append(add(r, w, el("strong", "", m.name), e, x));
+        });
+        if (!b.firstChild) b.append(el("p", "", "This room has no modes of its own yet.")); page("Room modes", b, []); if (no) tell(no); if (first) first.focus();
+      }
+      function gone(k) {
+        var n = S.MODES[k] && S.MODES[k].name; if (!n) return list1(); busy = true; if (look.mode === k) switchLook("mode", ""); list1(); tell("Deleting\u2026");
+        rooms.put(k, null, function (no) { busy = false; if (view === "list") { list1(); tell(no || "\u201C" + n + "\u201D is deleted.", !!no); } else toast(no || "\u201C" + n + "\u201D is deleted."); });
+      }
+      function lost(no) { // the mode being changed is no longer there
+        for (var k in late) clearTimeout(late[k]); var had = host.contains(document.activeElement); d = kept; kept = null; editing = ""; list1(); tell(no || "This mode was deleted by another moderator. Your changes weren\u2019t saved.", true); if (had) one("button", host).focus();
+      }
+      function swatch1(w, m) { var x = m.data; w.style.backgroundImage = x.pic ? url(x.pic) : "linear-gradient(135deg, " + x.bg + " 0 50%, " + x.card + " 50% 76%, " + x.accent + " 76%)"; }
+      function open1(what) {
+        back1 = lookB; shut(); open(true); host.hidden = false; body.classList.add("ll-making"); [].forEach.call(side.children, function (n) { if (n !== host && n !== toastB) n.inert = true; }); side.scrollTop = 0;
+        if (what === "list") return list1(); if (!d) { d = fresh(); tab = "backdrop"; fold2 = false; } view = "main"; main().focus({ preventScroll: true });
+      }
+      function close() { if (host.hidden) return; for (var k in late) clearTimeout(late[k]); if (editing) { d = kept; kept = null; } editing = ""; view = ""; host.hidden = true; host.textContent = ""; body.classList.remove("ll-making"); [].forEach.call(side.children, function (n) { n.inert = false; }); rooms.attempt(null); if (keys && back1) back1.focus(); }
+      host.addEventListener("keydown", function (e) { if (e.key !== "Escape") return; e.preventDefault(); e.stopPropagation(); if (view === "paste") { view = "main"; main().focus(); } else close(); });
+      return { host: host, open: open1, close: close, isOpen: function () { return !host.hidden; }, swatch: swatch1, changed: function () { if (busy) return; if (view === "list") list1(); else if (editing && !S.MODES[editing]) lost(); } };
+    })();
     /* ----- the line that puts the panel away and brings it back ----- */
     var handle = button("ll-handle", "", function () { open(!panel.open); }, "Hide the panel"), asleep; handle.append(el("i"));
     function open(on) {
-      var t = on ? "Hide the panel" : "Bring the panel back";
+      if (!on) maker.close(); var t = on ? "Hide the panel" : "Bring the panel back";
       shut(); panel.open = on; keep1(); side.classList.toggle("ll-in", on && body.classList.contains("ll-ready")); place(function () { body.classList.toggle("ll-no-side", !on); }); handle.title = t; handle.setAttribute("aria-label", t); handle.setAttribute("aria-expanded", on);
       if (on) { if (extra[cur()]) extra[cur()].shown(); toActive(); inSight(); if (onTab("chat")) tabs.chat.classList.remove("ll-dot"); } settle(); wake();
     }
@@ -3715,7 +3993,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       if (id("pmbar") && window.ResizeObserver) new ResizeObserver(function () { document.body.style.setProperty("--pm", id("pmbar").offsetHeight + "px"); seat1(); }).observe(id("pmbar"), { box: "border-box" });
       watch(id("queuefail"), function (r) { r.forEach(function (x) { [].forEach.call(x.addedNodes, function (n) { var a = n.nodeType === 1 && (n.matches(".alert") ? n : one(".alert", n)); if (a) { var c = $(a).clone(); c.find("button, strong, .label").remove(); c.find("a").before(" "); toast(c.text().replace(/\s+/g, " ").trim()); $(n).remove(); } }); }); }, { childList: true, subtree: true }); // "couldn't add that". Taken away, or CyTube would only count the next one
     }
-    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, strip: function (n) { stripB = n; lay(true); }, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, tidy: tidy, dress: dress, told: told, sync: sync, mirror: mirror, unread: unread, open: open, show: show, invited: function (t) { saved.invited(t); }, before: function (of, is, name, on, end) { return saved.before(of, is, name, on, end); }, lay: lay, share: share, stacked: function () { return stacked; }, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
+    return { kit: { add: add, ic: ic, row: row, toast: toast, long: long, picture: picture, tab: place1, strip: function (n) { stripB = n; lay(true); }, tabs: tabs, heading: heading, el: el, button: button, flip: flip }, begin: begin, arrange: arrange, modes: function () { if (!pop.hidden && page === "look" && !mix) menu("look"); maker.changed(); }, maker: maker, tidy: tidy, dress: dress, told: told, sync: sync, mirror: mirror, unread: unread, open: open, show: show, invited: function (t) { saved.invited(t); }, before: function (of, is, name, on, end) { return saved.before(of, is, name, on, end); }, lay: lay, share: share, stacked: function () { return stacked; }, menu: function (p) { shut(); menu(p || "main", p === "look" ? lookB : moreB); }, shut: shut, again: function () { if (!pop.hidden && !mix && page) { var p = page, y = pop.scrollTop; menu(p); pop.scrollTop = y; } }, tv: function (on) { panel.tv = !!on; keep1(); tv(); settle(); } };
   })();
 
   /* ===== the station: the room as a TV channel =====
@@ -4224,7 +4502,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     heads(); heardMotd(html, was);
   };
   // saving the message from this page takes the tag along, so there is nothing to put back afterwards
-  $("#cs-motdsubmit").off("click").on("click", function () { clearTimeout(keepTimer); var text = untag($("#cs-motdtext").val()); socket.emit("setMotd", { motd: S.REMEMBER_IN_MOTD && inStep ? withTag(text) : text }); });
+  $("#cs-motdsubmit").off("click").on("click", function () { clearTimeout(keepTimer); var text = untag($("#cs-motdtext").val()), all1 = S.REMEMBER_IN_MOTD && inStep ? withTag(text) : text + rooms.raw(CHANNEL.motd);
+    if (rooms.any() && (all1.length > 20000 || rooms.raw(all1) === "")) return frame.kit.toast("That message is too long to save with this room\u2019s modes, so it wasn\u2019t saved. Shorten the message or delete a mode from Look."); socket.emit("setMotd", { motd: all1 }); });
 
   // the title without "Currently Playing:" in front of it
   function nowPlaying() { var t = id("currenttitle"); if (!t) return; t.textContent = t.title = t.textContent.replace(/^Currently Playing: /, ""); heads(); }
@@ -4323,7 +4602,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   body.classList.add("ll"); if (id("chatline") && !id("chatline").placeholder) id("chatline").placeholder = "Say something";
   up.listen(); station.listen(); lists.begin(); station.begin(); frame.begin(); if (S.LISTS) frame.invited(LINKED);
   CHANNEL.motd = CHANNEL.motd || ""; if (id("cs-motdtext")) id("cs-motdtext").value = untag(id("cs-motdtext").value);
-  nowPlaying(); pollBars(); catchUp();
+  rooms.read(CHANNEL.motd); nowPlaying(); pollBars(); catchUp();
   var kept = tagged(CHANNEL.motd); if (kept) mergeLook(kept);
   heads(); wheel.refresh();
   if (window.SCROLLCHAT) scrollChat();
@@ -4331,7 +4610,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
   if (named()) setTimeout(function () { ask(); }, 300);
 
   window.ROOM_THEME = window[ROOM_THEME_NAMES.old.page] = {
-    wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || wface.now()]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, accent: accent, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
+    wheel: wheel, lists: lists, station: station, plan: plan, faces: FACES, route: function (p, n, face) { return route(p, n, FACES[face || wface.now()]); }, angleAt: angleAt, under: under, parse: parse, lines: lines, spinLine: spinLine, sum: sum, switchLook: switchLook, ground: ground, accent: accent, rooms: rooms, frame: frame, panel: panel, sound: sound, prefs: prefs, address: address, moving: moving,
     state: function () { return { picks: titles(), by: picks.map(function (p) { return p.by; }), pending: pending.slice(), look: { mode: look.mode, over: look.over, ground: ground.now(), accent: accent.now(), face: wface.now() }, spin: spin, inStep: inStep, unsure: unsure(), whole: whole, asking: !!asking, lookAt: lookAt, known: Object.keys(known), results: results.slice() }; }
   };
 })();
