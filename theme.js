@@ -2105,7 +2105,13 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function unclaim(s, was) { s = free(Object.assign({}, s, { tried: was.tried, state: was.state })); if (was.who) s.who = was.who; return s; }
     // A check that didn't come to an end changes nothing else. After "slow down" the claimed ones that were never asked get the same word: no more today
     // When the site was never asked, the next try is an hour away, not a day
-    function missed(s, code, now) { s = Object.assign({}, s); delete s.who; return Object.assign(s, { tried: ["busy", "stopped", "no-token", "not-allowed"].indexOf(code) >= 0 ? now - DAY + HOUR : now, state: CODES.indexOf(code) >= 0 ? code : "failed" }); }
+    // "tried" is then 23 hours early, and only says when the next try is. When the check really was stands in "at", beside the "tried" it belongs to, so that one left behind by an older version of this theme is never believed
+    var EARLY = ["busy", "stopped", "no-token", "not-allowed"], BACK = DAY - HOUR;
+    function missed(s, code, now) {
+      var early = EARLY.indexOf(code) >= 0, began = s.state === "checking" && past(s.tried, now) || now; s = Object.assign({}, s); delete s.who; delete s.at;
+      Object.assign(s, { tried: early ? now - BACK : now, state: CODES.indexOf(code) >= 0 ? code : "failed" }); if (early) s.at = [began, s.tried]; return s;
+    }
+    function when(s) { var t = +s.tried || 0, a = s.at; return !t || EARLY.indexOf(s.state) < 0 ? t : Array.isArray(a) && a[1] === t && +a[0] > 0 ? +a[0] : t + BACK; } // for people: when the last check was
 
     /* ----- what a complete answer changes -----
        items: the list as it is saved. o: { now, key(link): the same for two links to one video, sure: somebody has said yes to "mark them as missing", or rather to how many of them }
@@ -2153,7 +2159,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     // The list of a folder is gone and another one takes over. Is it the old one under another name, the folder goes on where it was; otherwise it starts afresh there
     function moveTo(s, list, items, key) { var h = bare(), k = Object.keys(s.files); items.forEach(function (u) { if (typeof u === "string") h[hash(key(u))] = true; }); return Object.assign({}, s, { list: list, files: k.some(function (i) { return h[s.files[i][0]]; }) ? s.files : {} }); }
 
-    return { CODES: CODES, plain: plain, hash: hash, order: order, ask: ask, open: open, hear: hear, silent: silent, read: read, put: put, drop: drop, make: make, moveList: moveList, dropList: dropList, orphans: orphans, due: due, held: held, claim: claim, unclaim: unclaim, missed: missed, merge: merge, missing: missing, clear: clear, sameFolder: sameFolder, moveTo: moveTo, spot: spotOf };
+    return { CODES: CODES, plain: plain, hash: hash, order: order, ask: ask, open: open, hear: hear, silent: silent, read: read, put: put, drop: drop, make: make, moveList: moveList, dropList: dropList, orphans: orphans, due: due, held: held, claim: claim, unclaim: unclaim, missed: missed, when: when, merge: merge, missing: missing, clear: clear, sameFolder: sameFolder, moveTo: moveTo, spot: spotOf };
   })();
 
   /* ===== saved lists: a database of links that belongs to the person, not to the room =====
@@ -2389,7 +2395,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function view(s) { // one folder, for the screens
       var now1 = Date.now(), g = lostIn[s.list], h = bare(), n = 0, all = 0; if (g) Object.keys(g).forEach(function (k) { h[g[k]] = 1; }); Object.keys(s.files).forEach(function (i) { var f = s.files[i]; if (!f[2]) all++; else if (h[f[0]]) n++; });
       var many = s.state === "many" && Array.isArray(s.many) && +s.many[0] > 0 && +s.many[1] > 0 ? [+s.many[0], +s.many[1]] : null, busy1 = C.held(s, now1);
-      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: +s.tried || 0, ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !busy1 && !many && s.state !== "ok" && !(s.ok >= s.tried) && !(s.state === "no-token" && knows[s.id] && script && script.ready), mine: !!knows[s.id], slow: s.state === "slow-down" && now1 - s.tried < 600000 };
+      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: C.when(s), ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !!knows[s.id] && !busy1 && !many && s.state !== "ok" && !(s.ok >= C.when(s)) && !(s.state === "no-token" && script && script.ready), mine: !!knows[s.id], slow: s.state === "slow-down" && now1 - s.tried < 600000 };
     }
     function sources(name) { return src.filter(function (s) { return s.list === name; }).map(view); }
     function orphans() { return doc ? src.filter(function (s) { return !has(doc.playlists, s.list); }).map(view) : []; }
@@ -2465,7 +2471,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
        Answers { failed: word } or { id, answer }. Then the folder is written down, and endBox closes the box, whatever came of it */
     function fetch1(way, s0, place) { // place: where in this page the script may show its box. Only for a script that says it can: others refuse a question they don't know
       var was = "", name = ""; return (function go() {
-        var k = s0 ? s0.id : newKey(); if (!s0) note(k, { at: Date.now() });
+        var k = s0 ? s0.id : newKey(); if (!s0) note(k, { at: Date.now(), on: at1() });
         return ask1("connect", Object.assign({ key: k, way: way, was: was, name: name }, place && script && script.place ? { place: place } : null)).then(function (r) {
           if (r.done && r.done.halt) r = { failed: r.done.halt }; if (!r.done) { if (!s0) refused1(k, r.failed); return r; }
           var s = s0 ? find2(doc, k) : src.filter(function (x) { return has(doc.playlists, x.list) && x.name === (r.done.name || x.name) && C.sameFolder(x, r.done.files); })[0];
@@ -2490,7 +2496,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     }
     /* A new list from a folder: nothing is made before the folder was allowed and read, and then the list, its videos and the connection go in with one write, so nobody ever sees a half of it.
        The script keeps a permission from "Allow" on. Until the list is there its key is noted in this browser, and whatever ends without a list ends with the script forgetting that key */
-    var LOOSE = KEY + "_loose"; // { key: { at: when, up: given up. db, rev: a write with it has gone to this database, made from this revision, and nobody knows yet whether it arrived } }
+    var LOOSE = KEY + "_loose"; // { key: { at: when, on: the database then, up: given up. db, rev: a write with it has gone to this database, made from this revision, and nobody knows yet whether it arrived } }
     function at1() { return conn ? String(C.hash(conn.baseUrl + " " + conn.dbId)) : ""; } // which database, without its address
     function notes() { var o = load(LOOSE, null), out = bare(); if (o && typeof o === "object") Object.keys(o).forEach(function (k) { var n = o[k]; if (n && typeof n === "object" && +n.at) out[k] = n; else if (+n) out[k] = { at: +n }; }); return out; }
     function note(k, n) { var o = notes(); if (n) o[k] = n; else delete o[k]; store(LOOSE, Object.keys(o).length ? o : null); }
@@ -2498,14 +2504,15 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function posting(k) { var was; return function (base) { if (base === null) return note(k, was); was = notes()[k] || { at: Date.now() }; note(k, { at: Date.now(), db: at1(), rev: base }); }; } // for write: called with the revision before it is sent, and with null when the database has turned it down
     /* A key that is in the lists stays. One that never went to a database is forgotten as soon as it is given up. For one that did it depends on which database this page is connected to now.
        That same one: it is settled there, by a reading of a later revision without it, or by a reading ten minutes after the write, because by then the write has either arrived or never will. A timer sees to that reading while the page is open.
-       Another one, or none: this page can't see whether the write arrived. So the key is kept for one day and then forgotten. If it was in use after all, that folder isn't checked here any more, and "Check here too\u2026" puts that right.
-       A key that nobody has given up may belong to another page that is still at work, so it is left alone for a day as well */
+       Another one, or none: this page can't see whether the write arrived. So the key stays until that database is connected again and has been read.
+       A key that nobody has given up may belong to another page that is still at work, so it is left alone for a day, and after that it needs such a reading as well. "on" is the database the person was connected to when it began */
     var looseT; function tidy() {
       var o = notes(), all = Object.keys(o), ours = all.length && doc && has(doc, OURS) ? JSON.stringify(doc[OURS]) : "", here = at1(), now1 = Date.now(), next = 0; clearTimeout(looseT);
       all.forEach(function (k) {
         if (ours.indexOf(k) >= 0) { if (!unproven) note(k, null); return; } /* unproven: this database has never kept our part before, and may still lose it */ if (!script) return;
-        var n = o[k], same1 = !!n.db && n.db === here, seen1 = same1 && !!doc && (rev(doc) > n.rev || readAt - n.at >= 600000), till = n.at + (!n.up ? 864e5 : !n.db || seen1 ? 0 : same1 ? 600000 : 864e5);
-        if (now1 < till) { next = Math.min(next || till, till); return; } if (same1 && !seen1) return; // its time is up, but the lists haven't been read since: the next reading tells
+        var n = o[k], never = !!n.up && !n.db, same1 = !!conn && (n.db || n.on || here) === here, seen1 = same1 && !!doc && (!!n.db && rev(doc) > n.rev || readAt - n.at >= 600000), till = n.at + (!n.up ? 864e5 : never || seen1 ? 0 : 600000);
+        if (!never && !same1) return; // it may be in use in a database that this page can't read now
+        if (now1 < till) { next = Math.min(next || till, till); return; } if (!never && !seen1) return; // its time is up, but the lists haven't been read since: the next reading tells
         ask1("forget", { key: k }).then(function (r) { if (r.done) note(k, null); });
       });
       if (next) looseT = setTimeout(function () { if (conn) pull().catch(tidy); else tidy(); }, Math.min(next - now1 + 1000, 2e9)); // what is over has no timer, so a database that doesn't answer isn't asked again and again
@@ -3245,7 +3252,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       var FOLDER1 = /^(?:https?:\/\/)?(?:www\.)?gofile\.io\/d\/[\w-]+\/?(?:[?#]\S*)?$/i; // its folder addresses, as the add-on reads them
       var SITE = "Gofile", ADDON = "https://greasyfork.org/scripts/576230-cytube-gofile-pro", FW = {
         "btn": "Add a {site} folder\u2026", "box.title": "Add a {site} folder", "done.toast": "Added \u201C{name}\u201D with {videos}", "done.list": "Added {videos} from \u201C{folder}\u201D to \u201C{name}\u201D", "stopped": "Stopped. No list was made.",
-        "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026", "line": "{site} \u00B7 checked {when}", "line.never": "{site} \u00B7 not checked yet", "line.busy": "{site} \u00B7 checking\u2026", "menu.off": "Disconnect from {site}\u2026", "menu.daily": "New videos there are added here once a day",
+        "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.other": "This browser isn\u2019t checking it for new videos.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026", "line": "{site} \u00B7 checked {when}", "line.never": "{site} \u00B7 not checked yet", "line.busy": "{site} \u00B7 checking\u2026", "menu.off": "Disconnect from {site}\u2026", "menu.daily": "New videos there are added here once a day",
         "off.ask": "Stop adding new videos from this {site} folder?", "off.stay": "The list and its videos will stay.", "row": "{site} \u00B7 {videos}",
         "need.title": "{site} folders need an add-on", "need.text": "Install and turn on CyTube GoFile Pro in Tampermonkey, then reload this page.", "need.old": "CyTube GoFile Pro needs an update. Update it in Tampermonkey, then reload this page.", "need.go": "Get the add-on", "one": "One folder is already being added.",
         "new.link": "No video link found. To add a {site} folder, select Cancel, then +, then {site} folder.", "stray": "The list for this {site} folder is gone."
@@ -3254,12 +3261,13 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function say2(k, o) { return fw(FW[k], o); }
       function clock1(t) { return new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
       function day1(t) { var d = new Date(t), n = new Date(), k = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return k <= 0 ? "today" : k === 1 ? "yesterday" : "on " + d.toLocaleDateString("en-GB", { day: "numeric", month: "long" }); }
-      function last2(f) { var d = day1(f.ok); return say2("list.when", { when: d + (/^on /.test(d) ? "" : " at " + clock1(f.ok)) }); }
+      function dayAt(t) { var d = day1(t); return d + (/^on /.test(d) ? "" : " at " + clock1(t)); }
+      function last2(f) { return say2("list.when", { when: dayAt(f.ok) }); }
       var NOTDONE = { "slow-down": "{site} asked us to slow down.", "not-found": "The folder wasn\u2019t found on {site}.", "not-a-folder": "The folder wasn\u2019t found on {site}.", "not-yours": "The folder is in another {site} account.", locked: "The folder is locked, or a folder inside it is.", "no-premium": "{site} makes video links only for Premium accounts.", "no-token": "Log in to {site}, then check again.", "too-big": "The folder is too big. It can have up to 5,000 videos.", "too-soon": "It was checked a moment ago. Try again in a minute.", enough: "This folder has been checked enough times today. Try again tomorrow.", busy: "Another tab is working with {site} right now. Try again in a moment.", held: "Somebody is checking this folder right now.", silent: "CyTube GoFile Pro isn\u2019t responding. Reload the page, then try again.", "not-allowed": "This browser can\u2019t check this folder yet.", stopped: "Stopped.", gone: "Somebody disconnected this folder a moment ago.", newer: "These groups and folders were made by a newer version of the theme. Reload the page, then try again." };
       function notDone(w) { return fw(NOTDONE[w] || "The folder couldn\u2019t be read. Nothing was changed."); }
       function when1(f) {
         if (f.busy) return say2("list.busy"); var t = f.ok ? last2(f) : ""; if (!f.wrong) return t || say2("list.never");
-        return (/^(slow-down|not-found|locked|no-premium|no-token|too-big|not-yours)$/.test(f.state) ? notDone(f.state) : "It couldn\u2019t be checked " + day1(f.tried) + ".") + (t ? " " + t : "");
+        return (/^(slow-down|not-found|locked|no-premium|no-token|too-big|not-yours)$/.test(f.state) ? notDone(f.state) : "The folder couldn\u2019t be checked " + dayAt(f.tried) + ".") + (t ? " " + t : "");
       }
       var srcAt = bare(); // where the question about a folder is asked: in the place of its buttons
       function calm1(f) { return !f.wrong && !f.many && !f.gone && !f.waiting && (f.mine || !lists.script()); }
@@ -3275,7 +3283,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function strays() { return lists.orphans().map(function (f) { return add(el("div", "ll-put ll-srcbox"), strayOne(f)); }); }
       function srcHead(f, t, named) { var c = el("div", "ll-src"); if (named) c.append(el("strong", "", f.name)); return add(c, add(el("p", "ll-srcinfo"), ic("cloud"), el("span", "", t))); }
       function srcOne(name, f, named) { // named: there are several
-        var s = lists.script(), w = srcAt[f.id] = el("div", "ll-where"), b, mk, rd = f.busy && lists.reading() && lists.reading().id === f.id ? lists.reading() : null, c = srcHead(f, say2("list.info", { site: f.site }) + (f.wrong || rd ? "" : " " + when1(f)), named); if (f.wrong) c.append(el("p", "ll-bad", when1(f)));
+        var s = lists.script(), w = srcAt[f.id] = el("div", "ll-where"), b, mk, rd = f.busy && lists.reading() && lists.reading().id === f.id ? lists.reading() : null, c = srcHead(f, say2("list.info", { site: f.site }) + (s && !f.mine && !f.busy ? " " + say2("list.other") : "") + (f.wrong || rd ? "" : " " + when1(f)), named); if (f.wrong) c.append(el("p", "ll-bad", when1(f)));
         if (rd) c.append(readPart(rd));
         if (f.many) c.append(el("p", "ll-srcgone", (f.many[0] === f.many[1] ? (f.many[0] === 1 ? "The only video is" : "All " + videos(f.many[0]) + " are") : n1(f.many[0]) + " of " + videos(f.many[1]) + " are") + " missing from the folder." + (s && f.mine ? " Mark them as missing?" : "")));
         if (f.gone && f.many) c.append(el("p", "ll-srcgone", n1(f.gone) + (f.gone === 1 ? " more is" : " more are") + " marked as missing already.")); else if (f.gone) c.append(el("p", "ll-srcgone", f.gone === 1 ? "1 video is missing from the folder." : n1(f.gone) + " videos are missing from the folder."));
