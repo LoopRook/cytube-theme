@@ -2355,7 +2355,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
        A folder on some site whose videos go into a list and stay up to date. This page knows no site: a userscript of the person does, such as CyTube GoFile Pro. The two talk through messages on this page,
        which any other code on it can read and write as well. So the real folder and the script's token are in none of them, a folder is known by a random key, and every answer is read as a stranger's (foldersCore.hear).
        What is known about a folder is in our part of the database, beside the lists. An error, half an answer or a silence never marks a video as missing: only a whole answer reaches foldersCore.merge */
-    var C = foldersCore, talks = bare(), script = null, knows = bare(), src = [], lostIn = bare(), temp1 = false, helloT, hellos = 0, askedFor = "", dayT, gaveUp = false, atWork = false, recent = null, reads = null; // reads: how far the check goes that this page is making: { id, now, of, found, dirs, stop }
+    var C = foldersCore, talks = bare(), script = null, knows = bare(), heardOf = bare(), src = [], lostIn = bare(), temp1 = false, helloT, hellos = 0, askedFor = "", dayT, gaveUp = false, atWork = false, recent = null, reads = null; // reads: how far the check goes that this page is making: { id, now, of, found, dirs, stop }
     function newKey() { return [].map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""); }
     function key1(u) { var m = item(u); return m ? m.key : u; }
     function playable(u) { var m = item(u); return !!m && !!m.key; }
@@ -2374,9 +2374,9 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     }
     function hello() { clearTimeout(helloT); helloT = setTimeout(function () { hello1(); }, 300); } // says how videos are added here, and asks which of the folders this browser may check
     function hello1() {
-      var all = src.map(function (s) { return s.id; }), got = bare(), who1 = null, me = ++hellos; clearTimeout(helloT); askedFor = all.join();
+      var all = src.map(function (s) { return s.id; }), got = bare(), ans = bare(), who1 = null, me = ++hellos; clearTimeout(helloT); askedFor = all.join();
       return (function next() {
-        return ask1("hello", { keys: all.splice(0, 50), temporary: temp1 }).then(function (r) { if (r.done) { who1 = r.done; r.done.knows.forEach(function (k) { got[k] = true; }); if (all.length) return next(); } else who1 = null; if (me !== hellos) return; /* asked again since: that answer counts, not this silence */ script = who1 || null; knows = got; tidy(); tell("script"); });
+        var part1 = all.splice(0, 50); return ask1("hello", { keys: part1, temporary: temp1 }).then(function (r) { if (r.done) { who1 = r.done; part1.forEach(function (k) { ans[k] = true; }); r.done.knows.forEach(function (k) { got[k] = true; }); if (all.length) return next(); } else who1 = null; if (me !== hellos) return; /* asked again since: that answer counts, not this silence */ script = who1 || null; knows = got; heardOf = ans; tidy(); tell("script"); });
       })();
     }
     function asTemp(v) { if (temp1 === !!v) return; temp1 = !!v; hello(); }
@@ -2395,7 +2395,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function view(s) { // one folder, for the screens
       var now1 = Date.now(), g = lostIn[s.list], h = bare(), n = 0, all = 0; if (g) Object.keys(g).forEach(function (k) { h[g[k]] = 1; }); Object.keys(s.files).forEach(function (i) { var f = s.files[i]; if (!f[2]) all++; else if (h[f[0]]) n++; });
       var many = s.state === "many" && Array.isArray(s.many) && +s.many[0] > 0 && +s.many[1] > 0 ? [+s.many[0], +s.many[1]] : null, busy1 = C.held(s, now1);
-      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: C.when(s), ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !!knows[s.id] && !busy1 && !many && s.state !== "ok" && !(s.ok >= C.when(s)) && !(s.state === "no-token" && script && script.ready), mine: !!knows[s.id], slow: s.state === "slow-down" && now1 - s.tried < 600000 };
+      return { id: s.id, list: s.list, name: neat(s.name) || "Folder", site: neat(s.site), n: +s.n || 0, state: s.state, tried: C.when(s), ok: +s.ok || 0, gone: n, waiting: s.ok ? Math.max(0, (+s.n || 0) - all) : 0, many: many, busy: busy1, wrong: !!knows[s.id] && !busy1 && !many && s.state !== "ok" && !(s.ok >= C.when(s)) && !(s.state === "no-token" && script && script.ready), mine: !!knows[s.id], off: !!script && !!heardOf[s.id] && !knows[s.id] && !busy1, slow: s.state === "slow-down" && now1 - s.tried < 600000 };
     }
     function sources(name) { return src.filter(function (s) { return s.list === name; }).map(view); }
     function orphans() { return doc ? src.filter(function (s) { return !has(doc.playlists, s.list); }).map(view) : []; }
@@ -2570,7 +2570,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
     function secs(m) { var t = titles[m.key]; return t ? t[1] : 0; }
     function sum1(all) { var s = 0, miss = 0; all.forEach(function (m) { if (titles[m.key]) s += secs(m); else miss++; }); return { secs: s, miss: miss }; }
     var keep; function learn(m) { if (!m || !m.title) return false; var k = m.type + ":" + m.id, t = titles[k]; if (t && RAW.test(m.title) && !RAW.test(t[0])) m = { type: m.type, id: m.id, title: t[0], seconds: m.seconds }; if (!wanted[k] || t && t[0] === m.title && t[1] === (m.seconds || 0)) return false; titles[k] = [String(m.title).slice(0, 200), m.seconds || 0]; keep1(); return true; }
-    function keep1() { clearTimeout(keep); keep = setTimeout(function () { for (var x in titles) if (!wanted[x]) delete titles[x]; store("titles", titles); }, 1500); }
+    function keep1() { clearTimeout(keep); keep = setTimeout(function () { for (var x in titles) if (!wanted[x]) delete titles[x]; store("titles", titles); tell("titles"); }, 1500); } // told when they are kept: the totals in the overview are counted again
     // CyTube remembers every video that was ever added here to stay, with its title. An empty search gets them all; asked once, and only if something is missing
     function library() { if (tried || !doc || !hasPermission("seeplaylist") || !Object.keys(wanted).some(function (k) { return !titles[k]; })) return; tried = true; asked = Date.now(); socket.emit("searchMedia", { source: "library", query: "" }); }
     function coming() { var o = bare(); up.line.forEach(function (q) { o[q.key] = 1; }); jobs.forEach(function (j) { j.left.forEach(function (m) { o[m.key] = 1; }); }); sent.forEach(function (x) { o[x.m.key] = 1; }); return o; } // what is in Up Next, or on its way there
@@ -3020,8 +3020,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         var g = el("div", "ll-seg"); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", label);
         set.forEach(function (x) { var b = button("", x[1], function () { go(x[0]); sync(); }); b.setAttribute("role", "radio"); function mark() { flip(b, now() === x[0]); } mark(); live.push(mark); g.append(b); }); pop.append(g);
       }
-      function own() {
-        head("Layout"); seg("Layout", LAYOUTS, function () { return panel.layout; }, function (k) { panel.layout = k; keep1(); lay(); });
+      function own(under) { // under: in the line of that name, which needs no heading that says it again
+        if (!under) head("Layout"); seg("Layout", LAYOUTS, function () { return panel.layout; }, function (k) { panel.layout = k; keep1(); lay(); });
         var say = el("p", "", "This window is too small for two cards, so it has tabs for now."); function mark() { say.hidden = !(panel.layout === "stack" && small.matches); } mark(); live.push(mark); pop.append(say);
         head("Column"); seg("Column", SURFACES, function () { return panel.surface; }, function (k) { panel.surface = k; store("surface", k); surface(); });
       }
@@ -3033,10 +3033,12 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         }
         function mark() { now(end); } mark(); live.push(mark); b.classList.add("ll-opens"); pop.append(b); from = pop.childNodes.length; fill(); box.append.apply(box, [].slice.call(pop.childNodes, from)); pop.append(box); folds.push(turn); turn(false);
       }
+      function part2(t) { pop.append(el("h3", "ll-whose", t)); } // whom it is for. Only for those who see both
       if (!okM && !okO && !okC) own();
       else {
+        part2("For everyone");
         if (okM) {
-          var keys1 = [""].concat(Object.keys(S.MODES)), tiles = el("div", "ll-tiles" + (keys1.length > 4 ? " ll-tiles3" : "")); head("Mode, for the whole room"); // up to four are large, two in a row; more are smaller, three in a row; past six they scroll in a place of their own
+          var keys1 = [""].concat(Object.keys(S.MODES)), tiles = el("div", "ll-tiles" + (keys1.length > 4 ? " ll-tiles3" : "")); head("Mode"); // up to four are large, two in a row; more are smaller, three in a row; past six they scroll in a place of their own
           tiles.setAttribute("role", "group"); tiles.setAttribute("aria-label", "Mode, for the whole room");
           keys1.forEach(function (k) {
             var w = el("i", "ll-swatch" + (k ? " ll-mode-" + k : "")), m = S.MODES[k]; if (k) w.style.backgroundImage = m.pictures && m.pictures.backdrop ? "url(" + JSON.stringify(m.pictures.backdrop) + ")" : "var(--art-backdrop)"; else if (ground.picture()) w.style.backgroundImage = "url(\"" + ground.picture() + "\")";
@@ -3049,8 +3051,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         }
         if (okO) overMenu(head); if (okM || okO) pop.append(el("hr", "ll-rule"));
         if (okC) fold1("Room colours", dots, function () { head("Background"); colours("ground"); head("Accent"); colours("accent"); });
-        if (okO) fold1("The wheel", function (e) { e.textContent = wface.nameOf(wface.now()); }, function () { head("Look of the wheel, for the whole room"); seg("Look of the wheel, for the whole room", Object.keys(FACES).map(function (k) { return [k, FACES[k].name]; }), wface.now, function (k) { switchLook("face", k); }); });
-        fold1("Your screen", function (e) { e.textContent = named1(LAYOUTS, panel.layout) + ", " + named1(SURFACES, panel.surface); }, own);
+        if (okO) fold1("The wheel", function (e) { e.textContent = wface.nameOf(wface.now()); }, function () { seg("Look of the wheel, for the whole room", Object.keys(FACES).map(function (k) { return [k, FACES[k].name]; }), wface.now, function (k) { switchLook("face", k); }); });
+        part2("Just for you"); fold1("Layout", function (e) { e.textContent = named1(LAYOUTS, panel.layout) + ", " + named1(SURFACES, panel.surface); }, function () { own(true); });
       }
       if (!named() && Math.min(need("WHO_CAN_SWITCH_MODES"), need("WHO_CAN_SWITCH_OVERLAYS")) <= 0) pop.append(el("p", "", "Type a guest name in Chat to switch what the room shares.")); // only where a name is all it takes
       function dots(e) { // the two colours, as dots
@@ -3069,12 +3071,12 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       function trouble(k) { return lost[k] ? "This picture didn't load on your screen" : stiff[k] ? "Stands still on your screen: its moving parts didn't load" : ""; }
       function press1(k) { if (!k && moving.leaving()) moving.skip(); else if (look.over !== k) switchLook("over", k); }
       if (kinds.length) {
-        head("Over the video, for the whole room"); var g = el("div", "ll-seg ll-overseg"), say = el("p"), midB; g.append(el("span", "", "MST3K")); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "MST3K over the video, for the whole room");
+        head("Over the video"); var g = el("div", "ll-seg ll-overseg"), say = el("p"), midB; g.append(el("span", "", "MST3K")); g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "MST3K over the video, for the whole room");
         [["", "Off"]].concat(kinds).forEach(function (x) { var b = button("", x[1], function () { press1(key1(x[0], mid1())); }); b.setAttribute("role", "radio"); b.dataset.over = x[0] || "off"; function mark() { flip(b, x[0] ? kind1() === x[0] : !kind1()); } mark(); live.push(mark); g.append(b); });
         midB = row("Centred", function () { var k = kind1(); if (k) press1(key1(k, !mid1())); else { store("middle", middle = !middle); sync(); } }, { role: "menuitemcheckbox", on: mid1, sw: 1, small: function () { return kind1() ? "Off: they sit at the right" : mid1() ? "Next time, they sit in the middle" : "Next time, they sit at the right"; } }); midB.dataset.over = "middle";
         function rest1() { midB.disabled = !kind1() && !kinds.some(function (x) { return has(O, x[0] + "mid"); }); say.textContent = trouble(look.over); say.hidden = !say.textContent || !kind1(); } rest1(); live.push(rest1); add(pop, g, say, midB);
       }
-      var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; if (!kinds.length) head("Over the video, for the whole room");
+      var more1 = Object.keys(O).filter(function (k) { return !four.test(k); }); if (!more1.length) return; if (!kinds.length) head("Over the video");
       more1.forEach(function (k) { pop.append(row(O[k].name, function () { press1(look.over === k ? "" : k); }, { role: "menuitemcheckbox", on: function () { return look.over === k; }, sw: 1, small: function () { return trouble(k) || O[k].about || ""; } })); });
     }
     // the same dots for everybody who may switch it; the last one opens the sliders
@@ -3252,8 +3254,8 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
       var FOLDER1 = /^(?:https?:\/\/)?(?:www\.)?gofile\.io\/d\/[\w-]+\/?(?:[?#]\S*)?$/i; // its folder addresses, as the add-on reads them
       var SITE = "Gofile", ADDON = "https://greasyfork.org/scripts/576230-cytube-gofile-pro", FW = {
         "btn": "Add a {site} folder\u2026", "box.title": "Add a {site} folder", "done.toast": "Added \u201C{name}\u201D with {videos}", "done.list": "Added {videos} from \u201C{folder}\u201D to \u201C{name}\u201D", "stopped": "Stopped. No list was made.",
-        "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.other": "This browser isn\u2019t checking it for new videos.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026", "line": "{site} \u00B7 checked {when}", "line.never": "{site} \u00B7 not checked yet", "line.busy": "{site} \u00B7 checking\u2026", "menu.off": "Disconnect from {site}\u2026", "menu.daily": "New videos there are added here once a day",
-        "off.ask": "Stop adding new videos from this {site} folder?", "off.stay": "The list and its videos will stay.", "row": "{site} \u00B7 {videos}",
+        "list.info": "From your {site} folder.", "list.when": "Last checked {when}.", "list.never": "Not checked yet.", "list.other": "Not connected in this browser.", "list.busy": "Checking\u2026", "read.found": "Reading the folder\u2026 {videos} found", "read.in": "Reading the folder\u2026 {videos} found in {n} folders", "read.links": "Making video links: {n} of {total}", "read.stop": "Stop", "list.daily": "New videos you add there are added once a day while CyTube is open in this browser.", "list.check": "Check now", "list.off": "Disconnect\u2026", "line": "{site} \u00B7 checked {when}", "line.never": "{site} \u00B7 not checked yet", "line.busy": "{site} \u00B7 checking\u2026", "menu.off": "Disconnect from {site}\u2026", "menu.daily": "New videos there are added here once a day",
+        "off.ask": "Stop adding new videos from this {site} folder?", "off.stay": "The list and its videos will stay.",
         "need.title": "{site} folders need an add-on", "need.text": "Install and turn on CyTube GoFile Pro in Tampermonkey, then reload this page.", "need.old": "CyTube GoFile Pro needs an update. Update it in Tampermonkey, then reload this page.", "need.go": "Get the add-on", "one": "One folder is already being added.",
         "new.link": "No video link found. To add a {site} folder, select Cancel, then +, then {site} folder.", "stray": "The list for this {site} folder is gone."
       };
@@ -3288,7 +3290,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         if (f.many) c.append(el("p", "ll-srcgone", (f.many[0] === f.many[1] ? (f.many[0] === 1 ? "The only video is" : "All " + videos(f.many[0]) + " are") : n1(f.many[0]) + " of " + videos(f.many[1]) + " are") + " missing from the folder." + (s && f.mine ? " Mark them as missing?" : "")));
         if (f.gone && f.many) c.append(el("p", "ll-srcgone", n1(f.gone) + (f.gone === 1 ? " more is" : " more are") + " marked as missing already.")); else if (f.gone) c.append(el("p", "ll-srcgone", f.gone === 1 ? "1 video is missing from the folder." : n1(f.gone) + " videos are missing from the folder."));
         if (f.waiting) c.append(el("p", "", n1(f.waiting) + (f.waiting === 1 ? " more will get its link at the next check." : " more will get links at the next checks.")));
-        if (s && f.mine) c.append(el("p", "", say2("list.daily"))); else if (s) w.append(button("ll-pill", "Check here too\u2026", function () { hereToo(f); }));
+        if (s && f.mine) c.append(el("p", "", say2("list.daily"))); else if (s) w.append(button("ll-pill", "Reconnect\u2026", function () { hereToo(f); }));
         if (s && f.mine) { if (f.many) { mk = button("ll-pill" + white(), "Mark them as missing", function () { checkNow(f, f.many[0], mk); }); w.append(mk); } if (rd) { b = button("ll-pill", say2("read.stop"), function () { b.disabled = true; lists.stopReading(); }); b.disabled = !!rd.stop; } else { b = button("ll-pill", f.busy ? say2("list.busy") : say2("list.check"), function () { checkNow(f, 0, b); }); b.disabled = f.busy || f.slow; } w.append(b); }
         if (f.gone && !f.many) w.append(button("ll-pill", "Remove them\u2026", function () { cutGone(name, w); })); w.append(button("ll-pill", say2("list.off"), function () { parting(f, w); })); return add(c, w);
       }
@@ -3369,7 +3371,7 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
           return change(function () { return lists.save(n, urls, "", null, made); }, function (r) { if (r) return taken(n); openL = n; words = ""; dirty = true; toast("Made \u201C" + n + "\u201D, " + videos(urls.length)); });
         } });
       }
-      function hereToo(f) { box1("again", f, function () { dirty = true; toast("This browser checks \u201C" + f.name + "\u201D now, too."); }); }
+      function hereToo(f) { box1("again", f, function () { dirty = true; toast("Connected to \u201C" + f.name + "\u201D in this browser."); }); }
       /* ----- folders ----- */
       function tickRow(role, name, small) { var b = button("ll-row", "", null), s = el("span", "", name); b.setAttribute("role", role); if (small) s.append(el("small", "", small)); return add(b, el("i", "ll-box" + (role === "radio" ? " ll-round" : "")), s); }
       function ticks(on, mine1) { // every list, to be ticked. on: those that are, and it is kept up to date
@@ -3413,13 +3415,13 @@ var ROOM_THEME_NAMES = { name: "Basalt", old: { channel: "LAMPLIGHT_CHANNEL", pa
         r = add(el("div", "ll-saved ll-folder" + (on ? " ll-on" : go1 ? " ll-adds" : "")), tile, add(b, el("strong", "", f.name), el("small", "", count(f.lists.length, "list") + " \u00B7 " + videos(n))), on ? add(el("span", "ll-pair"), go1, m) : go1); r.dataset.is = f.id; part.append(r); if (!on) return;
         g = el("div", "ll-infold"); f.lists.forEach(function (x) { g.append(listRow(x)); }); if (!f.lists.length) add(g, el("p", "ll-hint", "Nothing in it yet."), button("ll-pill", "Choose its lists\u2026", function () { chooseLists(f); })); part.append(g);
       }
-      function line2(t, all) { // the grey line of a list. A connected one has the cloud
-        var s = el("small", "", all.length ? "" : t); if (!all.length) return s; s.className = "ll-linked"; s.append(ic("cloud")); t.split(" \u00B7 ").forEach(function (x, i, a) { add(s, el("span", /^\d/.test(x) ? "ll-one" : "", x + (i < a.length - 1 ? " \u00B7" : "")), " "); }); return s; // it breaks between these, not inside
+      function line2(t, all) { // the grey line of a list. A connected one has the cloud, a dimmed one where this browser has the add-on and may not check the folder
+        var s = el("small", "", all.length ? "" : t); if (!all.length) return s; var c = ic("cloud"), off1 = all.some(function (f) { return f.off; }); s.className = "ll-linked" + (off1 ? " ll-unlinked" : ""); c.setAttribute("role", "img"); c.setAttribute("aria-label", (all[0].site || SITE) + " folder"); s.append(c); t.split(" \u00B7 ").forEach(function (x, i, a) { add(s, el("span", /^(\d|not connected)/.test(x) ? "ll-one" : "", x + (i < a.length - 1 ? " \u00B7" : "")), " "); }); return s; // it breaks between these, not inside
       }
       function listRow(n, where2) {
         var all = lists.items(n), live1 = lists.live(n), a = el("span", "ll-stack"), r, l = length(live1, true), b = button("ll-name", "", function () { openL = n; words = ""; draw(); box.scrollTop = 0; }), go1 = null;
         all.filter(function (m) { return ground.preview(m); }).slice(0, 1).forEach(function (m) { a.append(picture({ type: m.type, id: m.id, title: m.id })); }); if (!a.firstChild) a.append(el("span", "ll-art"));
-        var from2 = lists.sources(n); b.title = n; add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + (from2.length ? say2("row", { site: from2[0].site, videos: sum2(all, live1, "") }) : sum2(all, live1, l)), from2)); if (lists.allowed() && live1.length) { go1 = add(button("ll-btn ll-rowadd", "", function () { menu(function (line, head) { addPage(n, [live1], line, head); }, go1); }, "Add videos from " + n), ic("plus")); go1.setAttribute("aria-haspopup", "menu"); } r = add(el("div", "ll-saved"), a, b, go1); if (go1) r.classList.add("ll-adds"); return r;
+        var from2 = lists.sources(n); b.title = n; add(b, el("strong", "", n), line2((where2 ? "In " + where2 + " \u00B7 " : "") + sum2(all, live1, l) + (from2.some(function (f) { return f.off; }) ? " \u00B7 not connected here" : ""), from2)); if (lists.allowed() && live1.length) { go1 = add(button("ll-btn ll-rowadd", "", function () { menu(function (line, head) { addPage(n, [live1], line, head); }, go1); }, "Add videos from " + n), ic("plus")); go1.setAttribute("aria-haspopup", "menu"); } r = add(el("div", "ll-saved"), a, b, go1); if (go1) r.classList.add("ll-adds"); return r;
       }
       /* ----- CyTube's own playlists, kept in a person's account. CyTube sends them when somebody comes in and after every change, so nothing here asks for them.
          Its server (src/channel/playlist.js) writes over a playlist of the same name without a word, and says nothing at all to somebody who may not add one ----- */
